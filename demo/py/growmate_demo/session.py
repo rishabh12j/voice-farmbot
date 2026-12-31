@@ -102,10 +102,15 @@ class DemoSession:
         if self._root is not None:
             return {"kind": "busy", "say": "I'm still working on the last command. "
                                            "Give me a moment, or press stop."}
-        items = self._read_reply(text, model_text)
+        items = self._read_reply(text, model_text) or []
+        understood = [{"action": i["action"],
+                       "target": i["target"] if isinstance(i.get("target"), str) else None}
+                      for i in items]
+        return {**self._act(text, items, confirmed), "understood": understood}
+
+    def _act(self, text: str, items: List[dict], confirmed: bool) -> dict:
         if not items:
             return _say(_NOT_UNDERSTOOD)
-
         actions = {i["action"] for i in items}
         if "emergency_stop" in actions:
             self.stop()
@@ -118,7 +123,7 @@ class DemoSession:
             return _say(" ".join(dict.fromkeys(i["response"] for i in items)))
 
         try:
-            intents = [Intent(action=i["action"], target=i.get("target"),
+            intents = [Intent(action=i["action"], target=self._as_they_said(text, i.get("target")),
                               params=i.get("params") or {}, response=i["response"],
                               question=i.get("question")) for i in items]
             if not confirmed:
@@ -164,8 +169,18 @@ class DemoSession:
 
     @staticmethod
     def _plant_named_in(text: str) -> Optional[str]:
-        words = "".join(c if c.isalpha() else " " for c in text.lower()).split()
-        return next((w for w in words if len(w) > 3 and intent_server.find_plants_by_species(w)), None)
+        return next((w for w in _words(text)
+                     if len(w) > 3 and intent_server.find_plants_by_species(w)), None)
+
+    @staticmethod
+    def _as_they_said(text: str, target):
+        """The visitor's plural where the AI gave the singular, for the replies.
+        The brain finds the same plants either way."""
+        if isinstance(target, str):
+            for plural in (f"{target}s", f"{target}es"):
+                if plural.lower() in _words(text):
+                    return plural.lower()
+        return target
 
     @staticmethod
     def _big_job(intents: List[Intent]) -> Optional[str]:
@@ -176,7 +191,8 @@ class DemoSession:
             if i.action == "water" and i.target:
                 n = len(intent_server.find_plants_by_species(i.target))
                 if n >= _CONFIRM_FROM_PLANTS:
-                    return f"water all {n} {i.target}"
+                    name = i.target if i.target.endswith("s") else f"{i.target} plants"
+                    return f"water all {n} {name}"
         return None
 
     def stop(self) -> None:
@@ -295,6 +311,10 @@ class DemoSession:
             "status": unvisited if n.status == py_trees.common.Status.INVALID else n.status.name.lower(),
             "note": n.feedback_message or "",
         } for n in self._shown.iterate() if not n.children]
+
+
+def _words(text: str) -> List[str]:
+    return "".join(c if c.isalpha() else " " for c in text.lower()).split()
 
 
 def _say(text: str) -> dict:

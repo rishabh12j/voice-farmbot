@@ -179,7 +179,7 @@ def test_things_the_demo_cannot_do_are_declined():
     question = r.run("general_question", question="When should I plant basil?", response="Let me look that up.")
     assert question["kind"] == "say" and "demo" in question["say"], question
     no = r.run("general_question", "tomatoes", response="Alright, I won't.")
-    assert no == {"kind": "say", "say": "Alright, I won't."}
+    assert (no["kind"], no["say"]) == ("say", "Alright, I won't.")
     assert len(r.run("general_question", response="x" * 5000)["say"]) <= 300
     r.s.advance(1)
     assert r.commands() == []
@@ -190,6 +190,25 @@ def test_one_command_at_a_time():
     r.run("check_sensor", "basil")
     r.s.advance(5)
     assert r.run("go_home")["kind"] == "busy"
+
+
+def test_the_page_can_show_what_the_ai_chose():
+    r = Rig()
+    asked = r.run("water", "marigolds")
+    assert asked["understood"] == [{"action": "water", "target": "marigolds"}]
+    assert r.run_raw('{"intents":[{"action":"self_destruct"}]}')["understood"] == [
+        {"action": "general_question", "target": None}]
+    assert r.run_raw("hello")["understood"] == []
+
+
+def test_replies_use_the_visitors_own_word():
+    """The AI often answers "marigold"; "Done watering 6 marigold" reads badly."""
+    r = Rig()
+    asked = r.run("water", "marigold", text="Water the marigolds, please")
+    assert "6 marigolds?" in asked["say"], asked
+    assert asked["understood"][0]["target"] == "marigold", "this shows the AI's own answer"
+    for text in ("Water the scallion bed", "what about those"):
+        assert "scallion plants?" in r.run("water", "scallion", text=text)["say"], text
 
 
 def test_stop_words_need_no_ai():
@@ -287,6 +306,32 @@ def test_a_command_straight_after_reset_waits_for_the_robot():
     r.s.reset()
     result = r.finish(r.run("move", params={"x": 5000, "y": 200, "z": 0}))
     assert result["status"] == "success", result
+
+
+def test_recorded_examples_do_what_they_say():
+    recorded = json.loads((REPO / "demo/web/public/examples.json").read_text(encoding="utf-8"))
+    assert recorded["model"] and recorded["date"]
+    expect = {  # watered plants, tool left on, words in the reply
+        "Water the marigolds": (MARIGOLDS, "watering_nozzle", "Done watering 6"),
+        "Water the dry marigolds": ({13, 14, 16, 17}, "watering_nozzle", "Watered 4 of 6"),
+        "How is the basil doing?": (set(), "soil_sensor", "soil reads"),
+        "Water the begonias": (set(), None, "don't see any begonias"),
+        "My knees hurt, please water the spearmint": ({5}, "watering_nozzle", "Done watering"),
+        "Check the tomatoes, then go home": (set(), "soil_sensor", "home"),
+        "Pick up the watering nozzle": (set(), "watering_nozzle", ""),
+        "Turn on the lights": (set(), None, ""),
+    }
+    assert [e["text"] for e in recorded["examples"]] == list(expect)
+    for example in recorded["examples"]:
+        watered, tool, words = expect[example["text"]]
+        r = Rig()
+        got = r.s.run(example["text"], example["reply"])
+        assert (got["kind"] == "confirm") == (example["text"] == "Water the marigolds"), (example, got)
+        if got["kind"] == "confirm":
+            got = r.s.run(example["text"], example["reply"], confirmed=True)
+        result = r.finish(got)
+        assert result["status"] == "success" and words in result["say"], (example, result)
+        assert r.watered() == watered and r.s.state()["tool"] == tool, (example["text"], r.watered())
 
 
 def test_uneven_frames_give_the_same_result():
