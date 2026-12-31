@@ -92,6 +92,12 @@ def test_water_marigolds():
     assert r.s.state()["tool"] == "watering_nozzle"
 
 
+def test_the_question_reads_well_however_it_was_punctuated():
+    for text in ["water the marigolds", "Water the marigolds.", "Water the marigolds!", "Water the marigolds? "]:
+        asked = Rig().run("water", "marigolds", text=text)["say"]
+        assert "ater the marigolds. Should I water all 6 marigolds?" in asked, asked
+
+
 def test_water_only_dry():
     r = Rig()
     assert r.finish(r.run("water_smart", "marigolds"))["status"] == "success"

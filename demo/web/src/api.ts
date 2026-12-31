@@ -6,18 +6,28 @@ export class ApiError extends Error {
   }
 }
 
-/** What to tell the visitor when a call fails. */
-export function explain(err: unknown): string {
-  return err instanceof ApiError && err.status === 429
-    ? "That's a lot of commands at once. Give it a minute, then try again."
-    : "The AI isn't available right now. It may have reached its free limit for today. The examples still work.";
-}
+const TOO_FAST = "That's a lot of commands at once. Give it a minute, then try again.";
+const tooFast = (err: unknown) => err instanceof ApiError && err.status === 429;
 
-export async function classify(text: string): Promise<string> {
-  const response = await fetch("/api/classify", {
+/** What to tell the visitor when a call fails. */
+export const explain = (err: unknown) =>
+  tooFast(err) ? TOO_FAST
+  : "The AI isn't available right now. It may have reached its free limit for today. The examples still work.";
+export const explainUnheard = (err: unknown) =>
+  tooFast(err) ? TOO_FAST
+  : "I can't turn speech into text right now. The free limit for today may be used up. You can still try an example.";
+
+/** What the AI makes of `text`, as it wrote it. */
+export const classify = (text: string) => post("/api/classify", "application/json", JSON.stringify({ text }));
+
+/** The words in a recording; empty if there were none. */
+export const transcribe = (clip: Blob) => post("/api/transcribe", clip.type, clip);
+
+async function post(path: string, type: string, body: BodyInit): Promise<string> {
+  const response = await fetch(path, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ text }),
+    headers: { "Content-Type": type },
+    body,
     signal: AbortSignal.timeout(20_000),
   });
   if (!response.ok) throw new ApiError(response.status);

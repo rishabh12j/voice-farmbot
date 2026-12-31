@@ -4,13 +4,14 @@ import { readFileSync } from "node:fs";
 export const recorded: { model: string; examples: { text: string; reply: string }[] } = JSON.parse(
   readFileSync(new URL("../public/examples.json", import.meta.url), "utf8"),
 );
-const replies = new Map(recorded.examples.map((e) => [e.text.toLowerCase(), e.reply]));
+const plain = (text: string) => text.toLowerCase().replace(/[^a-z ]/g, "");
+const replies = new Map(recorded.examples.map((e) => [plain(e.text), e.reply]));
 
 /** Stand in for the Worker. Anything it has no reply for gets a polite no. */
 export async function stubAI(page: Page) {
   await page.route("**/api/classify", async (route) => {
     const { text } = route.request().postDataJSON();
-    const reply = replies.get(text.toLowerCase()) ??
+    const reply = replies.get(plain(text)) ??
       JSON.stringify({ intents: [{ action: "general_question", target: null, question: null, response: "Pardon?" }] });
     await route.fulfill({ json: { text: reply, model: "stub" } });
   });

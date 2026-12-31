@@ -15,8 +15,9 @@ const status = $(".status");
 const list = $<HTMLOListElement>(".work ol");
 const work = $(".work");
 const label = $(".follow-label");
-const stopButton = $<HTMLButtonElement>(".stop");
 const resetButton = $<HTMLButtonElement>(".reset");
+const speakButton = $<HTMLButtonElement>(".speak");
+const notice = $(".notice");
 export const input = $<HTMLInputElement>("input[name=command]");
 
 const KEEP_LINES = 40;
@@ -59,7 +60,9 @@ export function showChoice(understood: Answer["understood"], recordedFrom?: stri
 
 export function showConfirm(visible: boolean) {
   askBox.hidden = !visible;
-  if (visible) $(".yes").focus({ preventScroll: true });
+  if (!visible) return;
+  $(".yes").focus({ preventScroll: true });
+  askBox.scrollIntoView({ block: "end" }); // on a phone it can start below the fold
 }
 
 export function setStatus(text: string) {
@@ -78,13 +81,33 @@ export function setReady(ready: "true" | "error") {
 let shown: { name: string; item: HTMLLIElement | null }[] = [];
 let lastShown: HTMLLIElement | null = null; // so scrolling back isn't undone until the next step
 
-export function showState(state: State, thinking: boolean) {
+/** What the page is waiting for, other than the robot. */
+export type Waiting = "opening" | "listening" | "reading" | "thinking" | null;
+const WAITING = {
+  opening: "Your browser may ask to use the microphone.",
+  listening: "Listening… Press Done to finish.",
+  reading: "Working out what you said…",
+  thinking: "Working out what you mean…",
+};
+
+export function showNotice(visible: boolean) {
+  notice.hidden = !visible;
+  if (visible) $(".agree").focus({ preventScroll: true });
+}
+
+export const showAloud = (on: boolean) => $(".aloud").setAttribute("aria-pressed", String(on));
+
+export function showState(state: State, waiting: Waiting) {
+  const talking = waiting && waiting !== "thinking" ? waiting : "";
+  if (speakButton.dataset.stage !== talking) {
+    speakButton.dataset.stage = talking;
+    speakButton.querySelector("span")!.textContent = !talking ? "Speak" : talking === "listening" ? "Done" : "Cancel";
+  }
   resetButton.hidden = !state.stopped;
-  stopButton.classList.toggle("quiet", state.stopped);
   document.body.classList.toggle("busy", state.running);
   setStatus(
-    state.stopped ? "Stopped. Press Reset to carry on."
-    : thinking ? "Working out what you mean…"
+    waiting ? WAITING[waiting]
+    : state.stopped ? "Stopped. Press Reset to carry on."
     : state.running ? working(state)
     : "Ready.",
   );

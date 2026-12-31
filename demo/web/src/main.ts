@@ -1,16 +1,24 @@
 import "@fontsource-variable/atkinson-hyperlegible-next/wght.css";
 import "./style.css";
 
-import { classify, explain } from "./api.ts";
+import { classify, explain, explainUnheard, transcribe } from "./api.ts";
 import { type Answer, Brain, type State } from "./brain.ts";
 import { loadGarden } from "./plants.ts";
 import * as ui from "./ui.ts";
 import { View } from "./view.ts";
+import { VoiceProblem, canSpeak, hush, onVoices, record, speak, unlockSpeech } from "./voice.ts";
 import { World } from "./world.ts";
 
 const GEN = `${import.meta.env.BASE_URL}gen/`;
 const LONGEST_FRAME_S = 0.1; // a slow frame slows the garden; it never leaps
 const REFRESH_MS = 100;
+const MAX_CHARS = 200; // the Worker's limit
+
+// The whole of what was said has to mean yes: "yes, but only the dry ones" is a new request.
+const YES = /^(yes|yeah|yep|yup|sure|ok|okay|go ahead|do it|please do)([\s,.!]+(yes|please|sure|thanks|thank you|go ahead|do it|water (them|it)( all)?))*[\s.!]*$/i;
+const NO = /^(no|nope|cancel|never ?mind|don'?t)\b/i;
+/** Speech to text picks its own capitals and punctuation. */
+const plain = (text: string) => text.toLowerCase().replace(/[^a-z ]/g, "");
 
 interface Example {
   text: string;
@@ -28,16 +36,30 @@ let pending: Asked | null = null;
 let turn = 0; // goes up when a question to the AI is asked, or no longer matters
 let thinking = false;
 let announced = false;
+/** While the microphone is in use, or a clip is being turned into text. */
+interface Talk {
+  stage: "opening" | "listening" | "reading";
+  done: AbortController;
+  cancel: AbortController;
+}
+let mic: Talk | null = null;
 let lastResult = 0;
 
-// ---- Talking to the robot ----
+/** The robot answers, aloud too if the visitor wants that. */
+function reply(text: string) {
+  ui.addLine("robot", text);
+  if (aloud && !mic) speak(text); // it would only hear itself
+}
+
+// ---- Commands ----
 
 async function ask(text: string) {
   text = text.trim();
   if (!brain || !text) return;
+  hush();
   ui.addLine("you", text);
-  if (pending && /^(yes|yeah|yep|sure|ok|okay|go ahead|do it|please do)\b/i.test(text)) return confirm(true);
-  if (pending && /^(no|nope|cancel|never ?mind)\b/i.test(text)) return confirm(false);
+  if (pending && YES.test(text)) return confirm(true);
+  if (pending && NO.test(text)) return confirm(false);
   dropQuestion();
 
   // Stop words never wait for the AI.
@@ -49,29 +71,30 @@ async function ask(text: string) {
   }
   const now = brain.state();
   if (now.stopped || now.running) return show(brain.run(text, ""));
+  if (text.length > MAX_CHARS) return reply("That was a lot at once. Try one short command.");
 
   const mine = ++turn;
   thinking = true;
   refresh();
-  let reply: string | undefined;
+  let answer: string | undefined;
   let problem = "";
   try {
-    reply = await classify(text);
+    answer = await classify(text);
   } catch (err) {
     console.warn(err);
     problem = explain(err);
-    reply = recorded.examples.find((e) => e.text === text)?.reply;
+    answer = recorded.examples.find((e) => plain(e.text) === plain(text))?.reply;
   }
   if (mine !== turn) return; // stopped, or asked something else, meanwhile
   thinking = false;
-  if (reply === undefined) ui.addLine("robot", problem);
-  else show(brain.run(text, reply), { text, reply, recordedFrom: problem ? recorded.model : undefined });
+  if (answer === undefined) reply(problem);
+  else show(brain.run(text, answer), { text, reply: answer, recordedFrom: problem ? recorded.model : undefined });
   refresh();
 }
 
 function show(answer: Answer, asked?: Asked) {
   if (answer.understood) ui.showChoice(answer.understood, asked?.recordedFrom);
-  if (answer.say) ui.addLine("robot", answer.say);
+  if (answer.say) reply(answer.say);
   if (answer.kind === "confirm" && asked) {
     pending = asked;
     ui.showConfirm(true);
@@ -83,7 +106,7 @@ function confirm(yes: boolean) {
   dropQuestion();
   if (!asked || !brain) return;
   if (yes) show(brain.run(asked.text, asked.reply, true), asked);
-  else ui.addLine("robot", "Okay, I won't.");
+  else reply("Okay, I won't.");
   refresh();
 }
 
@@ -96,30 +119,89 @@ function stop() {
   if (!brain) return;
   turn++;
   thinking = false;
+  cancelTalk();
+  hush();
   dropQuestion();
   const wasRunning = brain.state().running;
   brain.stop();
-  if (!wasRunning) ui.addLine("robot", "Emergency stop, robot halted.");
+  if (!wasRunning) reply("Emergency stop, robot halted.");
   refresh();
 }
 
 function reset() {
   brain?.reset();
-  ui.addLine("robot", "Ready again.");
+  reply("Ready again.");
   refresh();
+}
+
+// ---- Voice ----
+
+let toldWhere = false; // the visitor knows where their voice goes
+let aloud = false;
+let aloudChosen = false; // the visitor pressed the button, so talking no longer changes it
+
+function tapSpeak() {
+  if (mic?.stage === "listening") return mic.done.abort();
+  if (mic) return cancelTalk();
+  if (!aloudChosen) setAloud(true);
+  unlockSpeech();
+  if (toldWhere) void listen();
+  else ui.showNotice(true);
+}
+
+async function listen() {
+  if (!brain || mic) return;
+  hush();
+  const mine: Talk = { stage: "opening", done: new AbortController(), cancel: new AbortController() };
+  mic = mine;
+  const reach = (stage: Talk["stage"]) => {
+    mine.stage = stage;
+    refresh();
+  };
+  refresh();
+  let text = "";
+  let problem = "";
+  try {
+    const clip = await record(mine.done.signal, mine.cancel.signal, () => reach("listening"));
+    reach("reading");
+    text = await transcribe(clip);
+    if (!text) problem = "I didn't catch that. Please try again.";
+  } catch (err) {
+    if (!mine.cancel.signal.aborted) console.warn(err);
+    problem = err instanceof VoiceProblem ? err.message : explainUnheard(err);
+  }
+  if (mine.cancel.signal.aborted) return;
+  mic = null;
+  if (text) await ask(text);
+  // They may have been trying to stop it.
+  else reply(brain.state().running ? `${problem} To stop the robot, press the red Stop button.` : problem);
+  refresh();
+}
+
+function cancelTalk() {
+  ui.showNotice(false);
+  mic?.cancel.abort();
+  mic = null;
+  refresh();
+}
+
+function setAloud(on: boolean) {
+  aloud = on;
+  ui.showAloud(on);
+  if (!on) hush();
 }
 
 /** Bring the page up to date with the garden. */
 function refresh() {
   if (!brain) return;
   state = brain.state();
-  if (state.task && !announced) ui.addLine("robot", `${state.task.label}.`);
+  if (state.task && !announced) reply(`${state.task.label}.`);
   announced = Boolean(state.task);
   if (state.result && state.result.id !== lastResult) {
     lastResult = state.result.id;
-    ui.addLine("robot", state.result.say);
+    reply(state.result.say);
   }
-  ui.showState(state, thinking);
+  ui.showState(state, mic?.stage ?? (thinking ? "thinking" : null));
 }
 
 // ---- Time ----
@@ -157,6 +239,26 @@ function connect(examples: Example[]) {
   ui.$(".yes").addEventListener("click", () => confirm(true));
   ui.$(".no").addEventListener("click", () => confirm(false));
   addEventListener("keydown", (event) => event.key === "Escape" && stop());
+  ui.$(".speak").addEventListener("click", tapSpeak);
+  ui.$(".agree").addEventListener("click", () => {
+    toldWhere = true;
+    ui.showNotice(false);
+    void listen();
+  });
+  ui.$(".decline").addEventListener("click", () => ui.showNotice(false));
+  ui.$(".aloud").addEventListener("click", () => {
+    aloudChosen = true;
+    setAloud(!aloud);
+    if (aloud && !mic) speak("I'll read my replies aloud.");
+  });
+  const offerAloud = () => (ui.$(".aloud").hidden = !canSpeak());
+  onVoices(offerAloud);
+  offerAloud();
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) return;
+    hush();
+    if (mic && mic.stage !== "reading") cancelTalk(); // nobody expects to be heard from another tab
+  });
   ui.choices("view", (v) => view?.look(v as "bed" | "robot"));
   ui.choices("pace", (v) => brain?.setPace(v));
   ui.choices("rate", (v) => (rate = Number(v)));

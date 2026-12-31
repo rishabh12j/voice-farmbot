@@ -129,7 +129,8 @@ class DemoSession:
             if not confirmed:
                 job = self._big_job(intents)
                 if job:
-                    return {"kind": "confirm", "say": f"I heard you say: {text.strip()}. Should I {job}?"}
+                    heard = text.strip().rstrip(".!?")
+                    return {"kind": "confirm", "say": f"I heard you say: {heard}. Should I {job}?"}
             root = build_tree(self.bridge, self.garden, intents)
         except (ValidationError, ValueError, TypeError):
             return _say(_NOT_UNDERSTOOD)   # right action, nonsense details

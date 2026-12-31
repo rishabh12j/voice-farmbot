@@ -38,7 +38,7 @@
       <section class="panel" aria-label="Talk to the robot">
         <header>
           <h1>GrowMate</h1>
-          <p>Tell the garden robot what to do.</p>
+          <p>Talk to the garden robot, or type.</p>
         </header>
 
         <div class="talk" role="log" aria-label="Conversation" aria-live="polite"></div>
@@ -66,18 +66,35 @@
           <p>The plants and soil use openly licensed models and photos (<a href="gen/plants/credits.txt" target="_blank" rel="noopener">credits</a>). They show the right kind of plant in the right place, not the real plants in the greenhouse.</p>
           <p>An AI model only turns your words into one of a fixed list of jobs. This page uses Gemma 4, hosted by Cloudflare. The research project used a smaller model, Gemma 3, so nothing here is a research result.</p>
           <p>Some parts are simplified. Water and soil follow a simple rule, plants don't get in the robot's way, and every plant is drawn young and small. Camera and weeding jobs aren't included.</p>
-          <p>What you type or say is sent to Cloudflare to be understood. This demo doesn't store it.</p>
+          <p>What you type or say is sent to Cloudflare to be understood. This demo doesn't store it. The microphone is only on while the page says "Listening". Replies are read out by a voice on your own device.</p>
+          <p>A spoken "stop" has to be turned into text first, which takes a moment. The red Stop button works at once, even offline.</p>
         </details>
       </section>
 
       <form class="controls" aria-label="Commands">
-        <p class="status" role="status">Loading the garden…</p>
+        <div class="notice" hidden>
+          <p>Your voice is sent to Cloudflare to turn it into text. This demo doesn't store it.</p>
+          <div class="row">
+            <button type="button" class="agree">Okay</button>
+            <button type="button" class="decline">Not now</button>
+          </div>
+        </div>
+        <div class="status-line">
+          <p class="status" role="status">Loading the garden…</p>
+          <button type="button" class="aloud" aria-pressed="false" aria-label="Read replies aloud" title="Read replies aloud" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z" /><path class="waves" d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11" /><path class="off" d="m16.5 9.5 5 5m0-5-5 5" /></svg>
+          </button>
+        </div>
         <div class="row">
           <input type="text" name="command" maxlength="200" autocomplete="off" enterkeyhint="send"
             aria-label="Type a command" placeholder="Water the marigolds" disabled />
           <button type="submit" class="send" disabled>Send</button>
         </div>
         <div class="row">
+          <button type="button" class="speak" data-stage="" disabled>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3" /></svg>
+            <span>Speak</span>
+          </button>
           <button type="button" class="reset" hidden>Reset</button>
           <button type="button" class="stop" disabled>Stop</button>
         </div>
