@@ -6,8 +6,9 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import type { World } from "./world.ts";
 
 const WET_SOIL = [0.25, 0.18, 0.14]; // growmate_demo/scene.py
-const SOIL_Z = -0.5;
 const DROPS = 90;
+// Height of the upright above the head, in metres.
+const UPRIGHT = 1.0;
 const UP = new THREE.Vector3(0, 0, 1);
 
 // MuJoCo's cylinders stand along z, three.js's along y.
@@ -17,7 +18,9 @@ const SHAPES: Record<number, () => THREE.BufferGeometry> = {
   5: () => new THREE.CylinderGeometry(1, 1, 2, 32).rotateX(Math.PI / 2),
   6: () => new THREE.BoxGeometry(2, 2, 2),
 };
-const [PLANE, SPHERE, CAPSULE, CYLINDER] = [0, 2, 3, 5];
+const [PLANE, SPHERE, CAPSULE, CYLINDER, MESH] = [0, 2, 3, 5, 7];
+// Edges sharper than this are drawn as edges, not as rounded corners.
+const SMOOTH = Math.cos((38 * Math.PI) / 180);
 
 export type Camera = "bed" | "robot";
 
@@ -28,10 +31,12 @@ export class View {
   private readonly controls: OrbitControls;
   private readonly moving: { mesh: THREE.InstancedMesh; slot: number; geom: number }[] = [];
   private readonly soil = new Map<number, { mesh: THREE.InstancedMesh; slot: number; dry: THREE.Color }>();
+  private readonly parts: { mesh: THREE.Mesh; body: number }[] = [];
   private readonly drops: THREE.InstancedMesh;
   private readonly led = new THREE.MeshStandardMaterial({ color: 0xf4f4ea, roughness: 0.4 });
   private readonly lamp = new THREE.PointLight(0xffe9c4, 0, 3.5, 1.2);
   private readonly head: number;
+  private readonly soilZ: number;
   private readonly sun = new THREE.DirectionalLight(0xfff3df, 2.6);
   private readonly calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
   private following = false;
@@ -51,7 +56,10 @@ export class View {
     this.renderer.toneMapping = THREE.NeutralToneMapping;
 
     this.head = world.id("body", "utm");
+    const bed = world.id("geom", "bed_soil");
+    this.soilZ = world.data.geom_xpos[bed * 3 + 2] + world.model.geom_size[bed * 3 + 2];
     this.addShapes();
+    this.addParts();
     this.addSurroundings(phone ? 1024 : 2048);
     this.drops = new THREE.InstancedMesh(
       new THREE.SphereGeometry(0.0055, 8, 6),
@@ -91,9 +99,19 @@ export class View {
     }
   }
 
-  /** Where the robot's head is on the canvas, in CSS pixels. */
-  headOnScreen(): { x: number; y: number; visible: boolean } {
-    const p = this.headPosition().setZ(this.headPosition().z + 0.2).project(this.camera);
+  /** How far down the canvas the top of the robot's upright is, in CSS pixels. */
+  robotTop(): number {
+    return this.onScreen(this.headPosition().add(new THREE.Vector3(0, 0, UPRIGHT))).y;
+  }
+
+  /** Where to put the robot's label, in CSS pixels: above its upright, or
+   * just above the head when the view is too close to show the upright. */
+  labelSpot(): { x: number; y: number; visible: boolean } {
+    return this.onScreen(this.headPosition().add(new THREE.Vector3(0, 0, this.following ? 0.2 : UPRIGHT)));
+  }
+
+  private onScreen(at: THREE.Vector3): { x: number; y: number; visible: boolean } {
+    const p = at.project(this.camera);
     const { clientWidth: w, clientHeight: h } = this.canvas;
     return { x: ((p.x + 1) / 2) * w, y: ((1 - p.y) / 2) * h, visible: Math.abs(p.x) < 1 && Math.abs(p.y) < 1 && p.z < 1 };
   }
@@ -107,7 +125,7 @@ export class View {
     this.led.emissiveIntensity = lit ? 2.5 : 0;
     this.lamp.intensity = lit ? 5 : 0;
     const head = this.headPosition();
-    this.lamp.position.set(head.x + 0.15, head.y, 0.3);
+    this.lamp.position.set(head.x + 0.1, head.y, 0.1);
 
     const ease = 1 - Math.exp(-dt * 5);
     if (this.flying) {
@@ -131,7 +149,7 @@ export class View {
     const ledGeom = this.world.id("geom", "led");
     for (let g = 0; g < model.ngeom; g++) {
       const type = model.geom_type[g];
-      if (type === PLANE) continue;
+      if (type === PLANE || type === MESH) continue;
       const shape = type === CAPSULE ? CYLINDER : type;
       // The lamp strip glows, so it needs a material of its own.
       const key = g === ledGeom ? -1 : shape;
@@ -169,6 +187,42 @@ export class View {
     }
   }
 
+  /** FarmBot's 3D parts: all of a body's meshes become one coloured mesh. */
+  private addParts() {
+    const { model, data } = this.world;
+    const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.1 });
+    const byBody = new Map<number, number[]>();
+    for (let g = 0; g < model.ngeom; g++)
+      if (model.geom_type[g] === MESH) {
+        const body = model.geom_bodyid[g];
+        byBody.set(body, [...(byBody.get(body) ?? []), g]);
+      }
+    for (const [body, geoms] of byBody) {
+      const size = geoms.reduce((sum, g) => sum + model.mesh_facenum[model.geom_dataid[g]] * 9, 0);
+      const [position, normal, colour] = [0, 1, 2].map(() => new Float32Array(size));
+      const toBody = pose(data.xpos, data.xmat, body).invert();
+      const rgb = new THREE.Color();
+      let at = 0;
+      for (const g of geoms) {
+        const shape = corners(model, model.geom_dataid[g], pose(data.geom_xpos, data.geom_xmat, g).premultiply(toBody));
+        position.set(shape.position, at);
+        normal.set(shape.normal, at);
+        rgb.setRGB(model.geom_rgba[g * 4], model.geom_rgba[g * 4 + 1], model.geom_rgba[g * 4 + 2], THREE.SRGBColorSpace);
+        for (let i = 0; i < shape.position.length; i += 3) rgb.toArray(colour, at + i);
+        at += shape.position.length;
+      }
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute("position", new THREE.BufferAttribute(position, 3));
+      geometry.setAttribute("normal", new THREE.BufferAttribute(normal, 3));
+      geometry.setAttribute("color", new THREE.BufferAttribute(colour, 3));
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.castShadow = mesh.receiveShadow = true;
+      mesh.matrixAutoUpdate = false;
+      this.parts.push({ mesh, body });
+      this.scene.add(mesh);
+    }
+  }
+
   private addSurroundings(shadowSize: number) {
     const dark = matchMedia("(prefers-color-scheme: dark)").matches;
     const sky = new THREE.Color(dark ? 0x1b2a24 : 0xdfe9e2);
@@ -178,7 +232,7 @@ export class View {
       new THREE.CircleGeometry(26, 48),
       new THREE.MeshStandardMaterial({ color: dark ? 0x2d3f35 : 0xaebfae, roughness: 1 }),
     );
-    ground.position.set(2.8, 1.4, SOIL_Z - 0.4);
+    ground.position.set(2.8, 1.4, this.soilZ - 0.4);
     ground.receiveShadow = true;
     this.scene.add(ground);
 
@@ -223,6 +277,11 @@ export class View {
       this.place(mesh, slot, geom);
       mesh.instanceMatrix.needsUpdate = true;
     }
+    const { xpos, xmat } = this.world.data;
+    for (const { mesh, body } of this.parts) {
+      pose(xpos, xmat, body, mesh.matrix);
+      mesh.matrixWorldNeedsUpdate = true;
+    }
   }
 
   private colourSoil() {
@@ -242,7 +301,7 @@ export class View {
     this.drops.count = this.world.water ? DROPS : 0;
     if (!this.world.water) return;
     const head = this.headPosition();
-    const top = head.z - 0.055;
+    const top = head.z - 0.022;
     for (let i = 0; i < DROPS; i++) {
       const start = i / DROPS;
       const t = (this.wetFor * 2.8 + start) % 1;
@@ -252,7 +311,7 @@ export class View {
       View.matrix.makeTranslation(
         head.x + Math.cos(angle) * spread,
         head.y + Math.sin(angle) * spread,
-        top - (top - SOIL_Z) * fallen ** 1.6,
+        top - (top - this.soilZ) * fallen ** 1.6,
       );
       this.drops.setMatrixAt(i, View.matrix);
     }
@@ -271,4 +330,56 @@ export class View {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
   }
+}
+
+/** Where MuJoCo has body or shape `i`. */
+function pose(x: ArrayLike<number>, r: ArrayLike<number>, i: number, into = new THREE.Matrix4()): THREE.Matrix4 {
+  const [p, q] = [i * 3, i * 9];
+  // prettier-ignore
+  return into.set(
+    r[q], r[q + 1], r[q + 2], x[p],
+    r[q + 3], r[q + 4], r[q + 5], x[p + 1],
+    r[q + 6], r[q + 7], r[q + 8], x[p + 2],
+    0, 0, 0, 1,
+  );
+}
+
+/** A MuJoCo mesh as separate triangles, smooth on curves and crisp at edges. */
+function corners(model: World["model"], mesh: number, place: THREE.Matrix4) {
+  const vertices = new Float32Array(model.mesh_vert.subarray(model.mesh_vertadr[mesh] * 3, (model.mesh_vertadr[mesh] + model.mesh_vertnum[mesh]) * 3));
+  const faces = new Int32Array(model.mesh_face.subarray(model.mesh_faceadr[mesh] * 3, (model.mesh_faceadr[mesh] + model.mesh_facenum[mesh]) * 3));
+  new THREE.BufferAttribute(vertices, 3).applyMatrix4(place);
+
+  // Each face's normal, as long as its area so big faces count for more.
+  const area = new Float32Array(faces.length);
+  const length = new Float32Array(faces.length / 3);
+  const around: number[][] = Array.from({ length: vertices.length / 3 }, () => []);
+  for (let f = 0; f < faces.length; f += 3) {
+    const [a, b, c] = [faces[f] * 3, faces[f + 1] * 3, faces[f + 2] * 3];
+    const [ux, uy, uz] = [vertices[b] - vertices[a], vertices[b + 1] - vertices[a + 1], vertices[b + 2] - vertices[a + 2]];
+    const [vx, vy, vz] = [vertices[c] - vertices[a], vertices[c + 1] - vertices[a + 1], vertices[c + 2] - vertices[a + 2]];
+    area[f] = uy * vz - uz * vy;
+    area[f + 1] = uz * vx - ux * vz;
+    area[f + 2] = ux * vy - uy * vx;
+    length[f / 3] = Math.hypot(area[f], area[f + 1], area[f + 2]) || 1e-12;
+    for (let k = 0; k < 3; k++) around[faces[f + k]].push(f);
+  }
+
+  const position = new Float32Array(faces.length * 3);
+  const normal = new Float32Array(faces.length * 3);
+  for (let i = 0; i < faces.length; i++) {
+    const own = i - (i % 3);
+    let [x, y, z] = [0, 0, 0];
+    for (const f of around[faces[i]]) {
+      const facing = area[f] * area[own] + area[f + 1] * area[own + 1] + area[f + 2] * area[own + 2];
+      if (facing < SMOOTH * length[f / 3] * length[own / 3]) continue;
+      x += area[f];
+      y += area[f + 1];
+      z += area[f + 2];
+    }
+    const size = Math.hypot(x, y, z) || 1;
+    normal.set([x / size, y / size, z / size], i * 3);
+    position.set(vertices.subarray(faces[i] * 3, faces[i] * 3 + 3), i * 3);
+  }
+  return { position, normal };
 }

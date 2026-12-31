@@ -21,7 +21,9 @@ let brain: Brain | null = null;
 let view: View | null = null;
 let state: State | null = null;
 let rate = 1;
-let pending: { text: string; reply: string } | null = null;
+/** What the visitor said and the AI's reply; `recordedFrom` is the model, if the reply is a recorded one. */
+type Asked = { text: string; reply: string; recordedFrom?: string };
+let pending: Asked | null = null;
 let turn = 0; // goes up when a question to the AI is asked, or no longer matters
 let thinking = false;
 let announced = false;
@@ -62,12 +64,12 @@ async function ask(text: string) {
   if (mine !== turn) return; // stopped, or asked something else, meanwhile
   thinking = false;
   if (reply === undefined) ui.addLine("robot", problem);
-  else show(brain.run(text, reply), { text, reply }, problem ? recorded.model : undefined);
+  else show(brain.run(text, reply), { text, reply, recordedFrom: problem ? recorded.model : undefined });
   refresh();
 }
 
-function show(answer: Answer, asked?: { text: string; reply: string }, recordedFrom?: string) {
-  if (answer.understood) ui.showChoice(answer.understood, recordedFrom);
+function show(answer: Answer, asked?: Asked) {
+  if (answer.understood) ui.showChoice(answer.understood, asked?.recordedFrom);
   if (answer.say) ui.addLine("robot", answer.say);
   if (answer.kind === "confirm" && asked) {
     pending = asked;
@@ -79,7 +81,7 @@ function confirm(yes: boolean) {
   const asked = pending;
   dropQuestion();
   if (!asked || !brain) return;
-  if (yes) show(brain.run(asked.text, asked.reply, true));
+  if (yes) show(brain.run(asked.text, asked.reply, true), asked);
   else ui.addLine("robot", "Okay, I won't.");
   refresh();
 }
@@ -136,7 +138,7 @@ function frame(now: number) {
   }
   if (view) {
     view.render(dt);
-    ui.placeLabel(state, view.headOnScreen());
+    ui.placeLabel(state, view.labelSpot());
   }
 }
 
@@ -184,7 +186,7 @@ async function start() {
   ui.setStatus("Waking the robot up… The first visit can take 15 seconds.");
   await new Promise((painted) => setTimeout(painted, 50));
   brain = await Brain.load(world, GEN);
-  (window as any).growmate = { state: () => brain!.state() }; // for the tests, and the curious
+  (window as any).growmate = { state: () => brain!.state(), robotTop: () => view?.robotTop() }; // for the tests, and the curious
   ui.setReady("true");
   refresh();
 }

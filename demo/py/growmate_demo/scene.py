@@ -3,31 +3,38 @@
 Positions are in metres with the robot's own origin, so world (x, y, z) is the
 gantry position / 1000. z = 0 is the top of travel.
 
-The robot's masses, joints, servos and tool couplings are real MuJoCo parts.
-There are no collisions, and plants are drawn as seedlings: the map's adult
-heights (tomatoes reach 1 m) would stand taller than the gantry's clearance.
+The robot's joints, servos and tool couplings are real MuJoCo parts. Its looks
+are FarmBot's own 3D parts for the v1.7 Genesis XL (demo/farmbot_parts); they
+carry no weight, and the masses here are estimates. There are no collisions,
+and plants are drawn as seedlings: the map's adult heights (tomatoes reach 1 m)
+would stand taller than the gantry's clearance.
 """
 
 from __future__ import annotations
 
+import json
 import math
 from pathlib import Path
 from typing import Dict, List, Sequence, Tuple
 
 import yaml
 
+PARTS = Path(__file__).resolve().parents[2] / "farmbot_parts" / "parts.json"
+
 # Gantry height at which the soil probe's tip touches the soil. An estimate:
 # gh1's readings were calibrated at z = -435, a few cm into the bed.
 SOIL_Z_MM = -400.0
 # The probe goes in this far along +x from the stem.
 PROBE_OFFSET_MM = 100.0
-_PROBE_LENGTH = 0.10
+_PROBE_LENGTH = 0.075                        # FarmBot's soil sensor, below the head
 _SOIL = SOIL_Z_MM / 1000 - _PROBE_LENGTH     # soil surface in the scene, m
 _FLOOR = _SOIL - 0.40
 
+# FarmBot's own layout for a Genesis XL, m: the outside of the bed, and the
+# top of its walls, which carry the gantry's tracks.
+_BED_X, _BED_Y, _BED_TOP, _WALL = (-0.15, 5.85), (-0.02, 2.84), -0.40, 0.04
+
 _DRY_SOIL, _WET_SOIL = (0.56, 0.46, 0.37), (0.25, 0.18, 0.14)
-_ALUMINIUM = (0.78, 0.80, 0.82)
-_DARK = (0.16, 0.17, 0.19)
 _WOOD = (0.72, 0.60, 0.46)
 
 
@@ -58,10 +65,11 @@ def read_garden(map_path, config_path) -> dict:
 def build_scene(map_path, config_path) -> Tuple[str, dict]:
     garden = read_garden(map_path, config_path)
     tools = garden["tools"]
-    static = [*_bed(garden["workspace"]), *_rack(tools)]
+    parts = json.loads(PARTS.read_text(encoding="utf-8"))["bodies"]
+    static = [*_bed(), *_looks("track", parts), *_rack(tools, parts)]
     for index, plant in garden["plants"].items():
         static += _plant(index, plant)
-    bodies = [_robot(garden["workspace"]), *(_tool(n, t) for n, t in tools.items())]
+    bodies = [_robot(garden["workspace"], parts), *(_tool(n, t, parts) for n, t in tools.items())]
     welds = [w for n, t in tools.items() for w in _welds(n, t)]
     newline = "\n    "
     xml = f"""<mujoco model="growmate_gh1">
@@ -75,6 +83,9 @@ def build_scene(map_path, config_path) -> Tuple[str, dict]:
     <geom contype="0" conaffinity="0" mass="0"/>
     <equality solref="0.004 1"/>
   </default>
+  <asset>
+    {newline.join(_mesh_assets(parts))}
+  </asset>
   <worldbody>
     <light pos="2 -2 4" dir="0.2 0.5 -1" directional="true" diffuse="0.6 0.6 0.6"/>
     {newline.join(bodies)}
@@ -120,21 +131,32 @@ def _rod(a: Sequence[float], b: Sequence[float], radius: float, rgb, **attrs) ->
             f'rgba="{_nums((*rgb, 1))}"{extra}/>')
 
 
+# ---------- FarmBot's 3D parts --------------------------------------------------
+
+
+def _mesh_assets(parts: dict) -> List[str]:
+    # "shell": the parts are looks only, and not all are watertight solids.
+    return [f'<mesh name="{body}_{i}" inertia="shell" vertex="{" ".join(map(str, m["vertex"]))}" '
+            f'face="{" ".join(map(str, m["face"]))}"/>'
+            for body, meshes in parts.items() for i, m in enumerate(meshes)]
+
+
+def _looks(body: str, parts: dict, pos: Sequence[float] = (0, 0, 0)) -> List[str]:
+    return [f'<geom type="mesh" mesh="{body}_{i}" pos="{_nums(pos)}" rgba="{_nums((*m["rgb"], 1))}"/>'
+            for i, m in enumerate(parts[body])]
+
+
+def _weight(kg: float, half: Sequence[float], pos: Sequence[float]) -> str:
+    """The mass of a solid box, given its half sizes."""
+    x, y, z = (4 * h * h for h in half)
+    return (f'<inertial mass="{kg}" pos="{_nums(pos)}" '
+            f'diaginertia="{_nums([kg * (y + z) / 12, kg * (x + z) / 12, kg * (x + y) / 12])}"/>')
+
+
 # ---------- The robot -----------------------------------------------------------
 
 
-def _sides(workspace: dict) -> Tuple[float, float]:
-    """y of the two long walls the gantry runs on."""
-    return -0.22, workspace["y_max"] / 1000 + 0.22
-
-
-def _robot(workspace: dict) -> str:
-    near, far = _sides(workspace)
-    rail_top = _SOIL + 0.12
-    columns = "".join(
-        _box((-0.10, y - 0.03, rail_top), (-0.04, y + 0.03, 0.44), _ALUMINIUM)
-        + _box((-0.17, y - 0.045, rail_top - 0.02), (0.03, y + 0.045, rail_top + 0.06), _DARK)
-        for y in (near, far))
+def _robot(workspace: dict, parts: dict) -> str:
     limits = {
         "x": (0, workspace["x_max"]), "y": (0, workspace["y_max"]),
         "z": (workspace["z_min"], workspace["z_max"]),
@@ -145,14 +167,17 @@ def _robot(workspace: dict) -> str:
         return (f'<joint name="{axis}" type="slide" axis="{direction}" '
                 f'range="{_nums((lo / 1000 - 0.02, hi / 1000 + 0.02))}"/>')
 
+    # The lamp strip runs along the underside of the beam.
+    lamp = _box((-0.036, -0.12, 0.133), (-0.022, 2.86, 0.142), (0.95, 0.95, 0.9), name="led")
     return f"""<body name="gantry" gravcomp="1">{joint("x", "1 0 0")}
-      {columns}{_box((-0.10, near, 0.38), (-0.04, far, 0.44), _ALUMINIUM, mass=20)}
-      {_box((-0.036, near + 0.1, 0.375), (-0.03, far - 0.1, 0.385), (0.95, 0.95, 0.9), name="led")}
+      {_weight(20, (0.03, 1.5, 0.03), (-0.03, 1.37, 0.17))}
+      {"".join(_looks("gantry", parts))}{lamp}
       <body name="carriage" gravcomp="1">{joint("y", "0 1 0")}
-        {_box((-0.12, -0.07, 0.35), (0.045, 0.07, 0.47), _DARK, mass=4)}
+        {_weight(4, (0.08, 0.07, 0.06), (0, 0, 0.2))}
+        {"".join(_looks("carriage", parts))}
         <body name="utm" gravcomp="1">{joint("z", "0 0 1")}
-          {_box((-0.02, -0.02, 0.05), (0.02, 0.02, 1.02), _ALUMINIUM, mass=1)}
-          {_geom("cylinder", (0.042, 0.025), _DARK, pos=(0, 0, 0.026), mass=1)}
+          {_weight(2, (0.02, 0.02, 0.5), (0, 0.045, 0.5))}
+          {"".join(_looks("utm", parts))}
         </body>
       </body>
     </body>"""
@@ -160,40 +185,14 @@ def _robot(workspace: dict) -> str:
 
 # ---------- Tools ---------------------------------------------------------------
 
-_BLUE, _YELLOW = (0.16, 0.45, 0.85), (0.95, 0.75, 0.15)
-_RED, _GREEN, _PURPLE = (0.82, 0.25, 0.22), (0.25, 0.62, 0.35), (0.52, 0.35, 0.72)
-_STEEL = (0.62, 0.64, 0.67)
-
-
-def _tool_parts(name: str) -> Tuple[Sequence[float], List[str]]:
-    """Colour, and what hangs under the coupling disc."""
-    if name == "watering_nozzle":
-        return _BLUE, [_geom("cylinder", (0.032, 0.012), _BLUE, pos=(0, 0, -0.032)),
-                       _geom("cylinder", (0.026, 0.006), _DARK, pos=(0, 0, -0.050))]
-    if name == "soil_sensor":
-        return _YELLOW, [_box((-0.018, -0.022, -0.045), (0.018, 0.022, -0.02), _YELLOW),
-                         *(_rod((0, y, -0.04), (0, y, -_PROBE_LENGTH + 0.003), 0.003, _STEEL)
-                           for y in (-0.012, 0.012))]
-    if name == "seeder":
-        return _RED, [_geom("cylinder", (0.016, 0.015), _RED, pos=(0, 0, -0.035)),
-                      _rod((0, 0, -0.05), (0, 0, -0.085), 0.002, _STEEL)]
-    if name == "weeder":
-        return _GREEN, [_box((-0.024, y - 0.002, -0.075), (0.024, y + 0.002, -0.02), _STEEL)
-                        for y in (-0.018, 0.0, 0.018)]
-    return _PURPLE, [_geom("cylinder", (0.018, 0.02), _PURPLE, pos=(0, 0, -0.04)),
-                     _box((-0.026, -0.002, -0.075), (0.026, 0.002, -0.06), _STEEL),
-                     _box((-0.002, -0.026, -0.075), (0.002, 0.026, -0.06), _STEEL)]
-
 
 def _at(tool: dict) -> List[float]:
     return [tool["x"] / 1000, tool["y"] / 1000, tool["z"] / 1000]
 
 
-def _tool(name: str, tool: dict) -> str:
-    colour, parts = _tool_parts(name)
-    disc = _geom("cylinder", (0.040, 0.010), colour, pos=(0, 0, -0.010), mass=0.3)
+def _tool(name: str, tool: dict, parts: dict) -> str:
     return (f'<body name="{name}" pos="{_nums(_at(tool))}" gravcomp="1"><freejoint/>'
-            f'{disc}{"".join(parts)}</body>')
+            f'{_weight(0.3, (0.035, 0.035, 0.01), (0, 0, -0.01))}{"".join(_looks(name, parts))}</body>')
 
 
 def _welds(name: str, tool: dict) -> List[str]:
@@ -206,37 +205,29 @@ def _welds(name: str, tool: dict) -> List[str]:
     ]
 
 
-def _rack(tools: Dict[str, dict]) -> List[str]:
-    """A board behind the tools with a two-pronged fork under each."""
-    ys = [t["y"] / 1000 for t in tools.values()]
-    top = max(t["z"] for t in tools.values()) / 1000
-    parts = [_box((-0.09, min(ys) - 0.08, _SOIL), (-0.065, max(ys) + 0.08, top + 0.03), _WOOD)]
-    for t in tools.values():
-        x, y, z = _at(t)
-        parts += [_box((-0.065, y + side - 0.005, z - 0.030), (x + 0.035, y + side + 0.005, z - 0.021),
-                       _ALUMINIUM) for side in (-0.034, 0.034)]
-    return parts
+def _rack(tools: Dict[str, dict], parts: dict) -> List[str]:
+    """FarmBot's three-slot tool bays, side by side on a board behind the bed wall."""
+    ys = sorted(t["y"] / 1000 for t in tools.values())
+    x, _, z = _at(next(iter(tools.values())))
+    middles = [ys[0] + 0.1 + 0.3 * k for k in range(math.ceil(len(ys) / 3))]
+    looks = [geom for y in middles for geom in _looks("toolbay", parts, (x, y, z))]
+    return looks + [_box((_BED_X[0] + _WALL, middles[0] - 0.15, _BED_TOP - 0.05),
+                         (x - 0.105, middles[-1] + 0.15, z - 0.015), _WOOD)]
 
 
 # ---------- The bed -------------------------------------------------------------
 
 
-def _bed(workspace: dict) -> List[str]:
-    near, far = _sides(workspace)
-    x0, x1 = -0.25, workspace["x_max"] / 1000 + 0.20
-    wall_top, t = _SOIL + 0.09, 0.025
-    parts = [
+def _bed() -> List[str]:
+    (x0, x1), (y0, y1), t = _BED_X, _BED_Y, _WALL
+    return [
         _geom("plane", (12, 12, 0.1), (0.55, 0.58, 0.56), pos=(2.8, 1.4, _FLOOR), name="floor"),
-        _box((x0, near, _FLOOR), (x1, far, _SOIL), _DRY_SOIL, name="bed_soil"),
-        _box((x0 - t, near - t, _FLOOR), (x0, far + t, wall_top), _WOOD),
-        _box((x1, near - t, _FLOOR), (x1 + t, far + t, wall_top), _WOOD),
+        _box((x0 + t, y0 + t, _FLOOR), (x1 - t, y1 - t, _SOIL), _DRY_SOIL, name="bed_soil"),
+        _box((x0, y0, _FLOOR), (x0 + t, y1, _BED_TOP), _WOOD),
+        _box((x1 - t, y0, _FLOOR), (x1, y1, _BED_TOP), _WOOD),
+        _box((x0, y0, _FLOOR), (x1, y0 + t, _BED_TOP), _WOOD),
+        _box((x0, y1 - t, _FLOOR), (x1, y1, _BED_TOP), _WOOD),
     ]
-    for y in (near, far):
-        parts += [
-            _box((x0, y - t, _FLOOR), (x1, y + t, wall_top), _WOOD),
-            _box((x0, y - 0.02, wall_top), (x1, y + 0.02, wall_top + 0.03), _ALUMINIUM),
-        ]
-    return parts
 
 
 # ---------- Plants --------------------------------------------------------------

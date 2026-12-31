@@ -17,6 +17,15 @@ test("with the AI down, examples still work from recorded answers, and say so", 
   expect((await finished(page)).status).toBe("success");
 });
 
+test("a recorded answer is still called recorded after saying yes", async ({ page }) => {
+  await page.route("**/api/*", (route) => route.fulfill({ status: 503, json: { error: "ai_unavailable" } }));
+  await open(page);
+  await page.getByRole("button", { name: "Water the marigolds", exact: true }).click();
+  await page.getByRole("button", { name: "Yes", exact: true }).click();
+  await page.waitForFunction(() => (window as any).growmate.state().running);
+  await expect(page.getByText(`(${recorded.model})`)).toContainText("Recorded AI answer: water: marigold");
+});
+
 test("too many requests has its own message", async ({ page }) => {
   await page.route("**/api/*", (route) => route.fulfill({ status: 429, json: { error: "too_fast" } }));
   await open(page);

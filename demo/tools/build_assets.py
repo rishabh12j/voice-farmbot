@@ -4,7 +4,8 @@
     python demo/tools/build_assets.py
 
 Writes (all git-ignored):
-    demo/web/public/gen/scene.xml    the MuJoCo scene
+    demo/web/public/gen/scene.xml    the MuJoCo scene, with FarmBot's 3D parts
+    demo/web/public/gen/farmbot-license.txt
     demo/web/public/gen/brain.zip    GrowMate's Python, the gh1 map, demo.yaml
     demo/web/public/gen/pyodide/     Python for the browser, and its packages
     demo/worker/src/prompt.gen.json  the classifier prompt, from AICore
@@ -36,6 +37,7 @@ from growmate_demo.scene import PROBE_OFFSET_MM, build_scene  # noqa: E402
 MAP = REPO / "tools" / "maps" / "gh1.yaml"
 CONFIG = REPO / "src" / "growmate_pi" / "config" / "gh1.yaml"
 WEB_OUT = REPO / "demo" / "web" / "public" / "gen"
+FARMBOT_LICENCE = REPO / "demo" / "farmbot_parts" / "LICENSE"
 PROMPT_OUT = REPO / "demo" / "worker" / "src" / "prompt.gen.json"
 
 # The depth gh1's soil thresholds were measured at (see gh1.yaml).
@@ -141,6 +143,7 @@ def main() -> None:
         write_demo_config(CONFIG, config)
         (WEB_OUT / "scene.xml").write_text(build_scene(MAP, config)[0], encoding="utf-8")
         write_brain(WEB_OUT / "brain.zip", config)
+        shutil.copy(FARMBOT_LICENCE, WEB_OUT / "farmbot-license.txt")   # goes with scene.xml's parts
         prompt = classifier_prompt(config, Path(tmp))
     PROMPT_OUT.write_text(json.dumps({"prompt": prompt}, ensure_ascii=False, indent=1), encoding="utf-8")
     write_pyodide(WEB_OUT / "pyodide")

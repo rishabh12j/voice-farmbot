@@ -105,6 +105,28 @@ for (const [screen, width, height] of [["laptop", 1440, 900], ["phone", 390, 844
     }
   });
 
+test("FarmBot is credited, and its licence comes with its parts", async ({ page }) => {
+  await open(page);
+  await page.getByText("About this demo").click();
+  const link = page.getByRole("link", { name: "MIT licence" });
+  await expect(link).toBeVisible();
+  const licence = await (await page.request.get(new URL((await link.getAttribute("href"))!, page.url()).href)).text();
+  expect(licence).toContain("Copyright (c) 2018 Farmbot.io");
+});
+
+test("the label doesn't cover the robot on a phone", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page);
+  await say(page, "Water the dry marigolds");
+  const label = page.locator(".follow-label");
+  await expect(label).toBeVisible();
+  const box = (await label.boundingBox())!;
+  const top = await page.evaluate(() => (window as any).growmate.robotTop());
+  expect(box.y + box.height).toBeLessThanOrEqual(top + 1);
+  const tag = (await page.getByText("Simulation", { exact: true }).boundingBox())!;
+  expect(box.x + box.width <= tag.x || box.y >= tag.y + tag.height).toBe(true);
+});
+
 test("everything comes from this site", async ({ page }) => {
   const hosts = new Set<string>();
   page.on("request", (r) => {
@@ -114,7 +136,7 @@ test("everything comes from this site", async ({ page }) => {
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
   await open(page);
-  expect([...hosts]).toEqual(["localhost:4173"]);
+  expect([...hosts]).toEqual([new URL(page.url()).host]);
   expect(errors).toEqual([]);
 });
 

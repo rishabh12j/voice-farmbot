@@ -101,7 +101,9 @@ export function placeLabel(state: State | null, at: { x: number; y: number; visi
   label.hidden = !text || !at.visible;
   if (label.hidden) return;
   if (label.textContent !== text) label.textContent = text!;
-  label.style.transform = `translate(${at.x.toFixed(1)}px, ${at.y.toFixed(1)}px) translate(-50%, -100%)`;
+  const [half, width] = [label.offsetWidth / 2 + 8, label.parentElement!.clientWidth];
+  const x = Math.max(half, Math.min(width - half, at.x));
+  label.style.transform = `translate(${x.toFixed(1)}px, ${at.y.toFixed(1)}px) translate(-50%, -100%)`;
 }
 
 function showSteps(steps: Step[]) {

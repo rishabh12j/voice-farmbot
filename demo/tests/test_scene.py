@@ -14,7 +14,7 @@ from _harness import GH1_CONFIG, GH1_MAP, run_tests
 
 import mujoco  # noqa: E402
 
-from growmate_demo.scene import PROBE_OFFSET_MM, build_scene  # noqa: E402
+from growmate_demo.scene import PROBE_OFFSET_MM, SOIL_Z_MM, build_scene  # noqa: E402
 
 XML, GARDEN = build_scene(GH1_MAP, GH1_CONFIG)
 MODEL = mujoco.MjModel.from_xml_string(XML)
@@ -64,20 +64,64 @@ def test_probe_offset_hits_right_plant():
         assert x + PROBE_OFFSET_MM <= CONFIG["safety"]["workspace_bounds"]["x"][1]
 
 
+def heights(geom):
+    """Lowest and highest z of a shape, in metres."""
+    g, z_axis, at = MODEL.geom(geom), DATA.geom(geom).xmat.reshape(3, 3)[2], DATA.geom(geom).xpos[2]
+    if g.type[0] == mujoco.mjtGeom.mjGEOM_MESH:
+        start, count = MODEL.mesh_vertadr[g.dataid[0]], MODEL.mesh_vertnum[g.dataid[0]]
+        z = MODEL.mesh_vert[start:start + count] @ z_axis + at
+        return z.min(), z.max()
+    return at - g.size.max(), at + g.size.max()
+
+
+def shapes_of(body):
+    found = [g for g in range(MODEL.ngeom) if MODEL.geom(g).bodyid[0] == MODEL.body(body).id]
+    assert found, body
+    return found
+
+
+def test_robot_and_tools_are_farmbots_own_parts():
+    for body in ("gantry", "carriage", "utm", *GARDEN["tools"]):
+        kinds = {MODEL.geom(g).type[0] for g in shapes_of(body) if MODEL.geom(g).name != "led"}
+        assert kinds == {mujoco.mjtGeom.mjGEOM_MESH}, f"{body}: {kinds}"
+
+
+def test_probe_tip_touches_the_soil_at_soil_z():
+    tip = min(heights(g)[0] for g in shapes_of("soil_sensor")) - DATA.body("soil_sensor").xpos[2]
+    surface = heights_of_box_top("bed_soil")
+    assert abs(SOIL_Z_MM / 1000 + tip - surface) < 0.001, f"tip {tip:.4f}, soil {surface:.4f}"
+
+
+def heights_of_box_top(name):
+    return DATA.geom(name).xpos[2] + MODEL.geom(name).size[2]
+
+
+def test_tools_meet_the_head():
+    """At the head's position a tool must touch it, not float below or sink in."""
+    head = min(heights(g)[0] for g in shapes_of("utm")) - DATA.body("utm").xpos[2]
+    for name in GARDEN["tools"]:
+        top = max(heights(g)[1] for g in shapes_of(name)) - DATA.body(name).xpos[2]
+        assert -0.001 < top - head < 0.03, f"{name}: top {top:.4f}, head {head:.4f}"
+
+
+def test_new_looks_do_not_change_the_weights():
+    weights = {"gantry": 20, "carriage": 4, "utm": 2, **{name: 0.3 for name in GARDEN["tools"]}}
+    for body, kg in weights.items():
+        assert abs(MODEL.body(body).mass[0] - kg) < 1e-9, f"{body}: {MODEL.body(body).mass[0]}"
+
+
 def test_plants_clear_the_travelling_tools():
     """Tools can pass over the bed as low as z=-205, on the way to and from the
     rack. A plant drawn taller than that would visibly be driven through."""
-    lowest_tool_part = min(
-        DATA.geom(g).xpos[2] - DATA.body(name).xpos[2] - MODEL.geom(g).size.max()
-        for name in GARDEN["tools"] for g in range(MODEL.ngeom)
-        if MODEL.geom(g).bodyid[0] == MODEL.body(name).id)
+    lowest_tool_part = min(heights(g)[0] - DATA.body(name).xpos[2]
+                           for name in GARDEN["tools"] for g in shapes_of(name))
     rack_travel = max(t["z"] for t in GARDEN["tools"].values()) / 1000 + 0.08
     checked = 0
     for g in range(MODEL.ngeom):
         geom, pos = MODEL.geom(g), DATA.geom(g).xpos
         near_plant = min(math.dist(pos[:2] * 1000, p[2:]) for p in PLANTS) < 130
         if geom.bodyid[0] == 0 and near_plant and not geom.name.startswith(("soil_", "bed", "floor")):
-            top = pos[2] + geom.size.max()
+            top = heights(g)[1]
             assert top < rack_travel + lowest_tool_part, f"{geom.name or g} top {top:.3f}"
             checked += 1
     assert checked > 5 * len(PLANTS)
