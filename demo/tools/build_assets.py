@@ -1,24 +1,28 @@
 """Generate everything the page and the Worker need from this repo.
 
+    (cd demo/web && npm ci)
     python demo/tools/build_assets.py
 
 Writes (all git-ignored):
     demo/web/public/gen/scene.xml    the MuJoCo scene
     demo/web/public/gen/brain.zip    GrowMate's Python, the gh1 map, demo.yaml
-    demo/web/public/gen/*.whl        Python packages Pyodide doesn't ship
+    demo/web/public/gen/pyodide/     Python for the browser, and its packages
     demo/worker/src/prompt.gen.json  the classifier prompt, from AICore
 
-Run it again after changing the brain, the map, or the prompt.
+Run it again after changing the brain, the map, or the prompt. Pyodide is
+served from the demo's own site so a visitor's browser talks to nobody else.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+import urllib.request
 import zipfile
 from pathlib import Path
 
@@ -36,8 +40,14 @@ PROMPT_OUT = REPO / "demo" / "worker" / "src" / "prompt.gen.json"
 
 # The depth gh1's soil thresholds were measured at (see gh1.yaml).
 PROBE_Z_MM = -435
-# Pure-Python packages that Pyodide has to be given.
-WHEELS = ("py_trees==2.4.0", "pydot==4.0.1")
+
+PYODIDE = "314.0.8"     # the same version as in demo/web/package.json
+PYODIDE_NPM = REPO / "demo" / "web" / "node_modules" / "pyodide"
+PYODIDE_CORE = ("pyodide.mjs", "pyodide.asm.mjs", "pyodide.asm.wasm", "python_stdlib.zip")
+PYODIDE_CDN = f"https://cdn.jsdelivr.net/pyodide/v{PYODIDE}/full"
+PACKAGES = ("pydantic", "pyyaml", "fastapi", "pyparsing")
+# Pure-Python packages from PyPI that Pyodide doesn't ship.
+WHEELS = {"py-trees": "py_trees==2.4.0", "pydot": "pydot==4.0.1"}
 # A fixed date, so the same sources always give the same zip.
 _ZIP_DATE = (2026, 1, 1, 0, 0, 0)
 
@@ -71,9 +81,59 @@ def write_brain(out: Path, config: Path) -> None:
             z.writestr(zipfile.ZipInfo(name, _ZIP_DATE), path.read_bytes(), zipfile.ZIP_DEFLATED)
 
 
+def write_pyodide(out: Path) -> None:
+    """Pyodide's core from npm, and only the packages the brain imports.
+
+    Every package is checked against a hash: Pyodide's own lock file for its
+    packages, and that lock file ships in the npm package, which npm verifies.
+    """
+    version = json.loads((PYODIDE_NPM / "package.json").read_text(encoding="utf-8"))["version"]
+    if version != PYODIDE:
+        raise SystemExit(f"demo/web has Pyodide {version}, expected {PYODIDE}")
+    out.mkdir(parents=True, exist_ok=True)
+    lock = json.loads((PYODIDE_NPM / "pyodide-lock.json").read_text(encoding="utf-8"))
+    available, wanted, queue = lock["packages"], {}, list(PACKAGES)
+    while queue:
+        name = queue.pop().lower().replace("_", "-")
+        if name not in wanted:
+            wanted[name] = available[name]
+            queue += available[name]["depends"]
+    for package in wanted.values():
+        path = out / package["file_name"]
+        if not path.exists() or _sha256(path) != package["sha256"]:
+            with urllib.request.urlopen(f"{PYODIDE_CDN}/{path.name}", timeout=60) as response:
+                path.write_bytes(response.read())
+        if _sha256(path) != package["sha256"]:
+            path.unlink()
+            raise SystemExit(f"{path.name} does not match its published hash")
+
+    for name, requirement in WHEELS.items():
+        stem = requirement.replace("==", "-")
+        if not list(out.glob(f"{stem}-*.whl")):
+            subprocess.run([sys.executable, "-m", "pip", "download", "--quiet", "--no-deps",
+                            "--disable-pip-version-check", "--only-binary=:all:",
+                            "--dest", str(out), requirement], check=True)
+        path = next(out.glob(f"{stem}-*.whl"))
+        wanted[name] = {
+            "name": name, "version": requirement.split("==")[1], "file_name": path.name,
+            "sha256": _sha256(path), "install_dir": "site", "package_type": "package",
+            "imports": [requirement.split("==")[0]], "depends": [], "unvendored_tests": False}
+    lock["packages"] = dict(sorted(wanted.items()))
+    (out / "pyodide-lock.json").write_text(json.dumps(lock), encoding="utf-8")
+    for name in PYODIDE_CORE:
+        shutil.copy(PYODIDE_NPM / name, out / name)
+    keep = {*PYODIDE_CORE, "pyodide-lock.json", *(p["file_name"] for p in wanted.values())}
+    for path in out.iterdir():
+        if path.name not in keep:
+            path.unlink()
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
 def main() -> None:
-    shutil.rmtree(WEB_OUT, ignore_errors=True)
-    WEB_OUT.mkdir(parents=True)
+    WEB_OUT.mkdir(parents=True, exist_ok=True)
     PROMPT_OUT.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
         shutil.copy(MAP, Path(tmp) / "active_map.yaml")
@@ -83,10 +143,11 @@ def main() -> None:
         write_brain(WEB_OUT / "brain.zip", config)
         prompt = classifier_prompt(config, Path(tmp))
     PROMPT_OUT.write_text(json.dumps({"prompt": prompt}, ensure_ascii=False, indent=1), encoding="utf-8")
-    subprocess.run([sys.executable, "-m", "pip", "download", "--quiet", "--no-deps",
-                    "--only-binary=:all:", "--dest", str(WEB_OUT), *WHEELS], check=True)
-    for path in [*sorted(WEB_OUT.iterdir()), PROMPT_OUT]:
-        print(f"{path.stat().st_size / 1024:8.1f} KB  {path.relative_to(REPO).as_posix()}")
+    write_pyodide(WEB_OUT / "pyodide")
+    files = [p for p in sorted(WEB_OUT.rglob("*")) if p.is_file()] + [PROMPT_OUT]
+    for path in files:
+        print(f"{path.stat().st_size / 1024:9.1f} KB  {path.relative_to(REPO).as_posix()}")
+    print(f"{sum(p.stat().st_size for p in files) / 1e6:9.1f} MB  in total, before compression")
 
 
 if __name__ == "__main__":

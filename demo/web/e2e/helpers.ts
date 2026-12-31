@@ -1,0 +1,46 @@
+import { type Page, expect } from "@playwright/test";
+import { readFileSync } from "node:fs";
+
+export const recorded: { model: string; examples: { text: string; reply: string }[] } = JSON.parse(
+  readFileSync(new URL("../public/examples.json", import.meta.url), "utf8"),
+);
+const replies = new Map(recorded.examples.map((e) => [e.text.toLowerCase(), e.reply]));
+
+/** Stand in for the Worker. Anything it has no reply for gets a polite no. */
+export async function stubAI(page: Page) {
+  await page.route("**/api/classify", async (route) => {
+    const { text } = route.request().postDataJSON();
+    const reply = replies.get(text.toLowerCase()) ??
+      JSON.stringify({ intents: [{ action: "general_question", target: null, question: null, response: "Pardon?" }] });
+    await route.fulfill({ json: { text: reply, model: "stub" } });
+  });
+}
+
+export async function open(page: Page) {
+  await page.goto("/");
+  await expect(page.locator("body")).toHaveAttribute("data-ready", "true", { timeout: 60_000 });
+}
+
+export async function say(page: Page, text: string) {
+  await page.getByLabel("Type a command").fill(text);
+  await page.keyboard.press("Enter");
+}
+
+export interface State {
+  position: { x: number; y: number; z: number };
+  moisture: Record<string, number>;
+  running: boolean;
+  stopped: boolean;
+  tool: string | null;
+  steps: { name: string; status: string }[];
+  result: { status: string; say: string } | null;
+}
+export const state = (page: Page) => page.evaluate(() => (window as any).growmate.state()) as Promise<State>;
+
+export async function finished(page: Page) {
+  await expect.poll(async () => (await state(page)).result !== null, { timeout: 75_000 }).toBe(true);
+  return (await state(page)).result!;
+}
+
+export const distance = (a: State["position"], b: State["position"]) =>
+  Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);

@@ -25,10 +25,10 @@ _PROBE_LENGTH = 0.10
 _SOIL = SOIL_Z_MM / 1000 - _PROBE_LENGTH     # soil surface in the scene, m
 _FLOOR = _SOIL - 0.40
 
-_DRY_SOIL, _WET_SOIL = (0.50, 0.36, 0.24), (0.17, 0.10, 0.06)
+_DRY_SOIL, _WET_SOIL = (0.56, 0.46, 0.37), (0.25, 0.18, 0.14)
 _ALUMINIUM = (0.78, 0.80, 0.82)
 _DARK = (0.16, 0.17, 0.19)
-_WOOD = (0.62, 0.45, 0.28)
+_WOOD = (0.72, 0.60, 0.46)
 
 
 def soil_colour(moisture: float) -> Tuple[float, float, float]:

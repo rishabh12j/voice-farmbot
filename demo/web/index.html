@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>GrowMate: talk to a garden robot</title>
+    <meta name="description" content="Tell a simulated garden robot what to do, and watch it check every step before it moves." />
+    <meta name="theme-color" content="#1f6b3b" />
+    <!-- Only this site. MuJoCo and Pyodide build small functions as they load, hence unsafe-eval. -->
+    <meta http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <script type="module" src="/src/main.ts"></script>
+  </head>
+  <body data-ready="false">
+    <main>
+      <section class="garden" aria-label="The garden">
+        <canvas aria-label="3D view of the garden bed and robot. Drag to turn, scroll or pinch to zoom."></canvas>
+        <p class="badge">Simulation</p>
+        <p class="follow-label" hidden></p>
+        <div class="view-controls">
+          <div class="group" role="group" aria-label="Camera">
+            <button type="button" data-view="bed" aria-pressed="true" aria-label="Whole bed"><span class="long">Whole bed</span><span class="short">Bed</span></button>
+            <button type="button" data-view="robot" aria-pressed="false" aria-label="Follow robot"><span class="long">Follow robot</span><span class="short">Robot</span></button>
+          </div>
+          <div class="group" role="group" aria-label="Robot speed">
+            <button type="button" data-pace="demo" aria-pressed="true" aria-label="Demo speed"><span class="long">Demo speed</span><span class="short">Demo</span></button>
+            <button type="button" data-pace="real" aria-pressed="false" aria-label="Real speed"><span class="long">Real speed</span><span class="short">Real</span></button>
+          </div>
+          <div class="group" role="group" aria-label="Fast-forward">
+            <button type="button" data-rate="1" aria-pressed="true">1×</button>
+            <button type="button" data-rate="4" aria-pressed="false">4×</button>
+          </div>
+        </div>
+        <div class="no-3d" hidden></div>
+      </section>
+
+      <section class="panel" aria-label="Talk to the robot">
+        <header>
+          <h1>GrowMate</h1>
+          <p>Tell the garden robot what to do.</p>
+        </header>
+
+        <div class="talk" role="log" aria-label="Conversation" aria-live="polite"></div>
+        <p class="chose" hidden></p>
+        <div class="ask" hidden>
+          <button type="button" class="yes">Yes</button>
+          <button type="button" class="no">No</button>
+        </div>
+
+        <div class="work">
+          <h2>What the robot is doing</h2>
+          <p class="work-note">These steps come from fixed code, not the AI. It checks before every move.</p>
+          <ol aria-label="Robot steps"></ol>
+        </div>
+
+        <div class="examples">
+          <h2>Try one of these</h2>
+          <ul></ul>
+        </div>
+
+        <details class="about">
+          <summary>About this demo</summary>
+          <p>This is a simulation of the FarmBot at Maynooth University that GrowMate was built for. The garden map, the robot's safety checks and its step-by-step plan are the project's real code. The robot moves in the MuJoCo physics engine, inside your browser.</p>
+          <p>An AI model only turns your words into one of a fixed list of jobs. This page uses Gemma 4, hosted by Cloudflare. The research project used a smaller model, Gemma 3, so nothing here is a research result.</p>
+          <p>Some parts are simplified. Water and soil follow a simple rule, plants don't get in the robot's way, and the plants are drawn small. Camera and weeding jobs aren't included.</p>
+          <p>What you type or say is sent to Cloudflare to be understood. This demo doesn't store it.</p>
+        </details>
+      </section>
+
+      <form class="controls" aria-label="Commands">
+        <p class="status" role="status">Loading the garden…</p>
+        <div class="row">
+          <input type="text" name="command" maxlength="200" autocomplete="off" enterkeyhint="send"
+            aria-label="Type a command" placeholder="Water the marigolds" disabled />
+          <button type="submit" class="send" disabled>Send</button>
+        </div>
+        <div class="row">
+          <button type="button" class="reset" hidden>Reset</button>
+          <button type="button" class="stop" disabled>Stop</button>
+        </div>
+      </form>
+    </main>
+  </body>
+</html>
