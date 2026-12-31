@@ -114,6 +114,18 @@ test("FarmBot is credited, and its licence comes with its parts", async ({ page 
   expect(licence).toContain("Copyright (c) 2018 Farmbot.io");
 });
 
+test("the plant photos and models are credited, with Helios's licence", async ({ page }) => {
+  await open(page);
+  await page.getByText("About this demo").click();
+  const link = page.getByRole("link", { name: "credits" });
+  await expect(link).toBeVisible();
+  const at = new URL((await link.getAttribute("href"))!, page.url()).href;
+  const credits = await (await page.request.get(at)).text();
+  for (const name of ["Helios", "Jennifer C.", "Cbaile19", "Poly Haven"]) expect(credits).toContain(name);
+  const licence = await (await page.request.get(new URL("helios-license.txt", at).href)).text();
+  expect(licence).toContain("GNU LESSER GENERAL PUBLIC LICENSE");
+});
+
 test("the label doesn't cover the robot on a phone", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await open(page);
@@ -149,4 +161,28 @@ test("on a phone, STOP and the garden are both on screen", async ({ page }) => {
   expect(buttons!.height / garden!.height).toBeLessThan(0.2);
   const wide = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
   expect(wide).toBe(false);
+});
+
+test("every plant in the map is drawn with a model of its own kind", async ({ page }) => {
+  await open(page);
+  const garden = await page.evaluate(() => (window as any).growmate.garden());
+  expect(garden.drawn).toEqual({
+    Tomato: 15, Scallion: 14, Lettuce_little_gem: 8, "Mixed Pepper": 8, Marigold: 6, Basil: 4, Spearmint: 1,
+  });
+});
+
+test("watering darkens the soil around that plant, and nowhere else", async ({ page }) => {
+  await open(page);
+  const wetness = () => page.evaluate(() => (window as any).growmate.garden().wetness) as Promise<Record<string, number>>;
+  // The drawn soil starts as wet as the garden says it is.
+  const before = await wetness();
+  const moisture = (await state(page)).moisture;
+  for (const [index, wet] of Object.entries(before)) expect(Math.abs(wet - moisture[index]), index).toBeLessThan(0.06);
+
+  await page.getByRole("button", { name: "4×" }).click();
+  await say(page, "My knees hurt, please water the spearmint");
+  expect((await finished(page)).status).toBe("success");
+  const after = await wetness();
+  const watered = Object.keys(after).filter((i) => after[i] - before[i] > 0.05);
+  expect(watered).toHaveLength(1);
 });

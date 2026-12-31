@@ -6,6 +6,7 @@
 Writes (all git-ignored):
     demo/web/public/gen/scene.xml    the MuJoCo scene, with FarmBot's 3D parts
     demo/web/public/gen/farmbot-license.txt
+    demo/web/public/gen/plants/      the plant models, and which plant gets which
     demo/web/public/gen/brain.zip    GrowMate's Python, the gh1 map, demo.yaml
     demo/web/public/gen/pyodide/     Python for the browser, and its packages
     demo/worker/src/prompt.gen.json  the classifier prompt, from AICore
@@ -32,7 +33,7 @@ sys.path[:0] = [str(REPO / "src"), str(REPO / "src" / "growmate_voice"), str(REP
 
 import yaml  # noqa: E402
 
-from growmate_demo.scene import PROBE_OFFSET_MM, build_scene  # noqa: E402
+from growmate_demo.scene import PLANTS, PROBE_OFFSET_MM, build_scene, plant_looks  # noqa: E402
 
 MAP = REPO / "tools" / "maps" / "gh1.yaml"
 CONFIG = REPO / "src" / "growmate_pi" / "config" / "gh1.yaml"
@@ -81,6 +82,16 @@ def write_brain(out: Path, config: Path) -> None:
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         for name, path in sorted(files.items()):
             z.writestr(zipfile.ZipInfo(name, _ZIP_DATE), path.read_bytes(), zipfile.ZIP_DEFLATED)
+
+
+def write_plants(out: Path, garden: dict) -> None:
+    out.mkdir(exist_ok=True)
+    for name in ("plants.bin", "leaves.webp", "soil.webp", "soil_normal.webp"):
+        shutil.copy(PLANTS.parent / name, out / name)
+    shutil.copy(PLANTS.parents[1] / "CREDITS.txt", out / "credits.txt")
+    shutil.copy(PLANTS.parents[1] / "HELIOS-LICENSE.txt", out / "helios-license.txt")
+    models = json.loads(PLANTS.read_text(encoding="utf-8"))["models"]
+    (out / "plants.json").write_text(json.dumps({"models": models, "looks": plant_looks(garden)}), encoding="utf-8")
 
 
 def write_pyodide(out: Path) -> None:
@@ -141,7 +152,9 @@ def main() -> None:
         shutil.copy(MAP, Path(tmp) / "active_map.yaml")
         config = Path(tmp) / "demo.yaml"
         write_demo_config(CONFIG, config)
-        (WEB_OUT / "scene.xml").write_text(build_scene(MAP, config)[0], encoding="utf-8")
+        scene, garden = build_scene(MAP, config)
+        (WEB_OUT / "scene.xml").write_text(scene, encoding="utf-8")
+        write_plants(WEB_OUT / "plants", garden)
         write_brain(WEB_OUT / "brain.zip", config)
         shutil.copy(FARMBOT_LICENCE, WEB_OUT / "farmbot-license.txt")   # goes with scene.xml's parts
         prompt = classifier_prompt(config, Path(tmp))

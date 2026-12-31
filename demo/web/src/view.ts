@@ -1,11 +1,14 @@
-/** Draws the MuJoCo scene with three.js. Every shape comes from the MuJoCo
- * model; only the light, the ground and the falling water are added here. */
+/** Draws the MuJoCo scene with three.js. The robot, tools and bed are the
+ * MuJoCo model's own shapes. The plants and the soil are drawn from demo/plants,
+ * where MuJoCo has stand-ins; the light, the ground and the falling water are
+ * added here. */
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 
+import { type GardenFiles, plantMeshes, Soil } from "./plants.ts";
 import type { World } from "./world.ts";
 
-const WET_SOIL = [0.25, 0.18, 0.14]; // growmate_demo/scene.py
+const STAND_IN_GROUP = 3; // growmate_demo/scene.py
 const DROPS = 90;
 // Height of the upright above the head, in metres.
 const UPRIGHT = 1.0;
@@ -30,7 +33,8 @@ export class View {
   private readonly camera = new THREE.PerspectiveCamera(38, 1, 0.05, 60);
   private readonly controls: OrbitControls;
   private readonly moving: { mesh: THREE.InstancedMesh; slot: number; geom: number }[] = [];
-  private readonly soil = new Map<number, { mesh: THREE.InstancedMesh; slot: number; dry: THREE.Color }>();
+  private readonly plants: THREE.InstancedMesh[];
+  private readonly soil: Soil;
   private readonly parts: { mesh: THREE.Mesh; body: number }[] = [];
   private readonly drops: THREE.InstancedMesh;
   private readonly led = new THREE.MeshStandardMaterial({ color: 0xf4f4ea, roughness: 0.4 });
@@ -47,17 +51,26 @@ export class View {
   constructor(
     private readonly canvas: HTMLCanvasElement,
     private readonly world: World,
+    files: GardenFiles,
   ) {
     const phone = matchMedia("(max-width: 820px)").matches;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, phone ? 1.75 : 2));
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.NeutralToneMapping;
 
     this.head = world.id("body", "utm");
     const bed = world.id("geom", "bed_soil");
-    this.soilZ = world.data.geom_xpos[bed * 3 + 2] + world.model.geom_size[bed * 3 + 2];
+    const [at, half] = [world.data.geom_xpos, world.model.geom_size];
+    this.soilZ = at[bed * 3 + 2] + half[bed * 3 + 2];
+    const spots = new Map(Object.keys(files.looks).map((index) => {
+      const post = world.id("geom", `plant_${index}`);
+      return [Number(index), new THREE.Vector3(at[post * 3], at[post * 3 + 1], this.soilZ)];
+    }));
+    this.plants = plantMeshes(files, spots);
+    this.soil = new Soil(files, { x: at[bed * 3], y: at[bed * 3 + 1], width: half[bed * 3] * 2, depth: half[bed * 3 + 1] * 2, z: this.soilZ }, spots);
+    this.scene.add(this.soil.mesh, ...this.plants);
     this.addShapes();
     this.addParts();
     this.addSurroundings(phone ? 1024 : 2048);
@@ -104,6 +117,14 @@ export class View {
     return this.onScreen(this.headPosition().add(new THREE.Vector3(0, 0, UPRIGHT))).y;
   }
 
+  /** What is drawn in the bed: how many plants of each kind, and how wet the
+   * soil looks beside each plant, 0 to 1. */
+  garden() {
+    const drawn: Record<string, number> = {};
+    for (const mesh of this.plants) drawn[mesh.name] = (drawn[mesh.name] ?? 0) + mesh.count;
+    return { drawn, wetness: this.soil.drawn() };
+  }
+
   /** Where to put the robot's label, in CSS pixels: above its upright, or
    * just above the head when the view is too close to show the upright. */
   labelSpot(): { x: number; y: number; visible: boolean } {
@@ -118,7 +139,7 @@ export class View {
 
   render(dt: number) {
     this.moveShapes();
-    this.colourSoil();
+    this.soil.update(this.world.changedSoil);
     this.pour(dt);
     const lit = this.world.light;
     this.led.emissive.set(lit ? 0xffdf9e : 0x000000);
@@ -149,13 +170,12 @@ export class View {
     const ledGeom = this.world.id("geom", "led");
     for (let g = 0; g < model.ngeom; g++) {
       const type = model.geom_type[g];
-      if (type === PLANE || type === MESH) continue;
+      if (type === PLANE || type === MESH || model.geom_group[g] === STAND_IN_GROUP) continue;
       const shape = type === CAPSULE ? CYLINDER : type;
       // The lamp strip glows, so it needs a material of its own.
       const key = g === ledGeom ? -1 : shape;
       byShape.set(key, [...(byShape.get(key) ?? []), g]);
     }
-    const slots = new Map<number, { mesh: THREE.InstancedMesh; slot: number }>();
     const colour = new THREE.Color();
     for (const [key, geoms] of byShape) {
       const shape = SHAPES[key === -1 ? 6 : key]();
@@ -167,23 +187,10 @@ export class View {
         const c = model.geom_rgba;
         colour.setRGB(c[geom * 4], c[geom * 4 + 1], c[geom * 4 + 2], THREE.SRGBColorSpace);
         mesh.setColorAt(slot, colour);
-        slots.set(geom, { mesh, slot });
         this.place(mesh, slot, geom);
         if (model.geom_bodyid[geom] !== 0) this.moving.push({ mesh, slot, geom });
       });
       this.scene.add(mesh);
-    }
-    for (const index of Array.from({ length: 200 }, (_, i) => i + 1)) {
-      let geom: number;
-      try {
-        geom = this.world.id("geom", `soil_${index}`);
-      } catch {
-        continue;
-      }
-      const at = slots.get(geom)!;
-      const dry = new THREE.Color();
-      at.mesh.getColorAt(at.slot, dry);
-      this.soil.set(index, { ...at, dry });
     }
   }
 
@@ -282,17 +289,6 @@ export class View {
       pose(xpos, xmat, body, mesh.matrix);
       mesh.matrixWorldNeedsUpdate = true;
     }
-  }
-
-  private colourSoil() {
-    for (const [index, moisture] of this.world.changedSoil) {
-      const patch = this.soil.get(index);
-      if (!patch) continue;
-      const wet = new THREE.Color().setRGB(WET_SOIL[0], WET_SOIL[1], WET_SOIL[2], THREE.SRGBColorSpace);
-      patch.mesh.setColorAt(patch.slot, patch.dry.clone().lerp(wet, Math.min(moisture, 1)));
-      patch.mesh.instanceColor!.needsUpdate = true;
-    }
-    this.world.changedSoil.clear();
   }
 
   /** Water falls from the nozzle to the soil in about a third of a second. */

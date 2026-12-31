@@ -1,0 +1,202 @@
+{
+ "models": {
+  "tomato_1": {
+   "plant": "Tomato",
+   "vertices": 4927,
+   "triangles": 5539,
+   "height": 0.1785,
+   "position": 0,
+   "normal": 29564,
+   "uv": 44348,
+   "shade": 64056,
+   "index": 78840
+  },
+  "tomato_2": {
+   "plant": "Tomato",
+   "vertices": 4855,
+   "triangles": 5485,
+   "height": 0.1781,
+   "position": 112076,
+   "normal": 141208,
+   "uv": 155776,
+   "shade": 175196,
+   "index": 189764
+  },
+  "tomato_3": {
+   "plant": "Tomato",
+   "vertices": 4813,
+   "triangles": 5449,
+   "height": 0.1804,
+   "position": 222676,
+   "normal": 251556,
+   "uv": 265996,
+   "shade": 285248,
+   "index": 299688
+  },
+  "mixed_pepper_1": {
+   "plant": "Mixed Pepper",
+   "vertices": 1779,
+   "triangles": 2173,
+   "height": 0.1719,
+   "position": 332384,
+   "normal": 343060,
+   "uv": 348400,
+   "shade": 355516,
+   "index": 360856
+  },
+  "mixed_pepper_2": {
+   "plant": "Mixed Pepper",
+   "vertices": 1840,
+   "triangles": 2241,
+   "height": 0.172,
+   "position": 373896,
+   "normal": 384936,
+   "uv": 390456,
+   "shade": 397816,
+   "index": 403336
+  },
+  "mixed_pepper_3": {
+   "plant": "Mixed Pepper",
+   "vertices": 1756,
+   "triangles": 2147,
+   "height": 0.1719,
+   "position": 416784,
+   "normal": 427320,
+   "uv": 432588,
+   "shade": 439612,
+   "index": 444880
+  },
+  "lettuce_little_gem_1": {
+   "plant": "Lettuce_little_gem",
+   "vertices": 2004,
+   "triangles": 2928,
+   "height": 0.1169,
+   "position": 457764,
+   "normal": 469788,
+   "uv": 475800,
+   "shade": 483816,
+   "index": 489828
+  },
+  "lettuce_little_gem_2": {
+   "plant": "Lettuce_little_gem",
+   "vertices": 2004,
+   "triangles": 2928,
+   "height": 0.119,
+   "position": 507396,
+   "normal": 519420,
+   "uv": 525432,
+   "shade": 533448,
+   "index": 539460
+  },
+  "lettuce_little_gem_3": {
+   "plant": "Lettuce_little_gem",
+   "vertices": 2004,
+   "triangles": 2928,
+   "height": 0.1293,
+   "position": 557028,
+   "normal": 569052,
+   "uv": 575064,
+   "shade": 583080,
+   "index": 589092
+  },
+  "basil_1": {
+   "plant": "Basil",
+   "vertices": 2668,
+   "triangles": 3132,
+   "height": 0.1701,
+   "position": 606660,
+   "normal": 622668,
+   "uv": 630672,
+   "shade": 641344,
+   "index": 649348
+  },
+  "basil_2": {
+   "plant": "Basil",
+   "vertices": 2668,
+   "triangles": 3132,
+   "height": 0.1665,
+   "position": 668140,
+   "normal": 684148,
+   "uv": 692152,
+   "shade": 702824,
+   "index": 710828
+  },
+  "spearmint_1": {
+   "plant": "Spearmint",
+   "vertices": 6296,
+   "triangles": 7748,
+   "height": 0.1748,
+   "position": 729620,
+   "normal": 767396,
+   "uv": 786284,
+   "shade": 811468,
+   "index": 830356
+  },
+  "marigold_1": {
+   "plant": "Marigold",
+   "vertices": 11424,
+   "triangles": 11584,
+   "height": 0.1764,
+   "position": 876844,
+   "normal": 945388,
+   "uv": 979660,
+   "shade": 1025356,
+   "index": 1059628
+  },
+  "marigold_2": {
+   "plant": "Marigold",
+   "vertices": 11424,
+   "triangles": 11584,
+   "height": 0.1728,
+   "position": 1129132,
+   "normal": 1197676,
+   "uv": 1231948,
+   "shade": 1277644,
+   "index": 1311916
+  },
+  "marigold_3": {
+   "plant": "Marigold",
+   "vertices": 11424,
+   "triangles": 11584,
+   "height": 0.1713,
+   "position": 1381420,
+   "normal": 1449964,
+   "uv": 1484236,
+   "shade": 1529932,
+   "index": 1564204
+  },
+  "scallion_1": {
+   "plant": "Scallion",
+   "vertices": 1485,
+   "triangles": 2240,
+   "height": 0.1605,
+   "position": 1633708,
+   "normal": 1642620,
+   "uv": 1647076,
+   "shade": 1653016,
+   "index": 1657472
+  },
+  "scallion_2": {
+   "plant": "Scallion",
+   "vertices": 1485,
+   "triangles": 2240,
+   "height": 0.1465,
+   "position": 1670912,
+   "normal": 1679824,
+   "uv": 1684280,
+   "shade": 1690220,
+   "index": 1694676
+  },
+  "scallion_3": {
+   "plant": "Scallion",
+   "vertices": 1485,
+   "triangles": 2240,
+   "height": 0.1537,
+   "position": 1708116,
+   "normal": 1717028,
+   "uv": 1721484,
+   "shade": 1727424,
+   "index": 1731880
+  }
+ }
+}

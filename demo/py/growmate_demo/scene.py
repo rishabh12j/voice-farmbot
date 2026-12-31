@@ -5,9 +5,11 @@ gantry position / 1000. z = 0 is the top of travel.
 
 The robot's joints, servos and tool couplings are real MuJoCo parts. Its looks
 are FarmBot's own 3D parts for the v1.7 Genesis XL (demo/farmbot_parts); they
-carry no weight, and the masses here are estimates. There are no collisions,
-and plants are drawn as seedlings: the map's adult heights (tomatoes reach 1 m)
-would stand taller than the gantry's clearance.
+carry no weight, and the masses here are estimates. There are no collisions.
+
+MuJoCo has a plain post for each plant; the page draws a realistic one from
+demo/plants in its place. They are young plants: the map's adult heights
+(tomatoes reach 1 m) would stand taller than the gantry's clearance.
 """
 
 from __future__ import annotations
@@ -20,6 +22,10 @@ from typing import Dict, List, Sequence, Tuple
 import yaml
 
 PARTS = Path(__file__).resolve().parents[2] / "farmbot_parts" / "parts.json"
+PLANTS = Path(__file__).resolve().parents[2] / "plants" / "models" / "plants.json"
+
+# Shapes that only stand in for something the page draws with its own models.
+STAND_IN_GROUP = 3
 
 # Gantry height at which the soil probe's tip touches the soil. An estimate:
 # gh1's readings were calibrated at z = -435, a few cm into the bed.
@@ -35,6 +41,7 @@ _FLOOR = _SOIL - 0.40
 _BED_X, _BED_Y, _BED_TOP, _WALL = (-0.15, 5.85), (-0.02, 2.84), -0.40, 0.04
 
 _DRY_SOIL, _WET_SOIL = (0.56, 0.46, 0.37), (0.25, 0.18, 0.14)
+_LEAF = (0.30, 0.58, 0.25)
 _WOOD = (0.72, 0.60, 0.46)
 
 
@@ -67,8 +74,8 @@ def build_scene(map_path, config_path) -> Tuple[str, dict]:
     tools = garden["tools"]
     parts = json.loads(PARTS.read_text(encoding="utf-8"))["bodies"]
     static = [*_bed(), *_looks("track", parts), *_rack(tools, parts)]
-    for index, plant in garden["plants"].items():
-        static += _plant(index, plant)
+    for index, look in plant_looks(garden).items():
+        static += _plant(index, garden["plants"][index], look["height"])
     bodies = [_robot(garden["workspace"], parts), *(_tool(n, t, parts) for n, t in tools.items())]
     welds = [w for n, t in tools.items() for w in _welds(n, t)]
     newline = "\n    "
@@ -123,12 +130,6 @@ def _box(lo: Sequence[float], hi: Sequence[float], rgb, **attrs) -> str:
     """A box from corner to corner."""
     return _geom("box", [(b - a) / 2 for a, b in zip(lo, hi)], rgb,
                  pos=[(a + b) / 2 for a, b in zip(lo, hi)], **attrs)
-
-
-def _rod(a: Sequence[float], b: Sequence[float], radius: float, rgb, **attrs) -> str:
-    extra = "".join(f' {k}="{v}"' for k, v in attrs.items())
-    return (f'<geom type="capsule" fromto="{_nums((*a, *b))}" size="{radius:.5g}" '
-            f'rgba="{_nums((*rgb, 1))}"{extra}/>')
 
 
 # ---------- FarmBot's 3D parts --------------------------------------------------
@@ -222,7 +223,7 @@ def _bed() -> List[str]:
     (x0, x1), (y0, y1), t = _BED_X, _BED_Y, _WALL
     return [
         _geom("plane", (12, 12, 0.1), (0.55, 0.58, 0.56), pos=(2.8, 1.4, _FLOOR), name="floor"),
-        _box((x0 + t, y0 + t, _FLOOR), (x1 - t, y1 - t, _SOIL), _DRY_SOIL, name="bed_soil"),
+        _box((x0 + t, y0 + t, _FLOOR), (x1 - t, y1 - t, _SOIL), _DRY_SOIL, name="bed_soil", group=STAND_IN_GROUP),
         _box((x0, y0, _FLOOR), (x0 + t, y1, _BED_TOP), _WOOD),
         _box((x1 - t, y0, _FLOOR), (x1, y1, _BED_TOP), _WOOD),
         _box((x0, y0, _FLOOR), (x1, y0 + t, _BED_TOP), _WOOD),
@@ -233,74 +234,24 @@ def _bed() -> List[str]:
 # ---------- Plants --------------------------------------------------------------
 
 
-def _plant(index: int, plant: dict) -> List[str]:
+def plant_looks(garden: dict) -> Dict[int, dict]:
+    """Which model the page draws for each plant, and how. Neighbours of a kind
+    get different models, turns and sizes, so they don't look copied."""
+    models = json.loads(PLANTS.read_text(encoding="utf-8"))["models"]
+    looks, seen = {}, {}
+    for index, plant in garden["plants"].items():
+        kinds = [name for name, model in models.items() if model["plant"] == plant["name"]]
+        nth = seen[plant["name"]] = seen.get(plant["name"], -1) + 1
+        name = kinds[nth % len(kinds)]
+        scale = round(0.90 + 0.10 * ((index * 0.618) % 1), 3)
+        looks[index] = {"model": name, "turn": round(index * 137.508 % 360, 1), "scale": scale,
+                        "height": models[name]["height"] * scale}
+    return looks
+
+
+def _plant(index: int, plant: dict, height: float) -> List[str]:
+    """A post as tall as the plant, on the patch of soil its water goes to."""
     x, y = plant["x"] / 1000, plant["y"] / 1000
-    parts = [_geom("cylinder", (0.13, 0.004), _DRY_SOIL, pos=(x, y, _SOIL), name=f"soil_{index}")]
-    turn = index * 137.5   # so neighbours don't look copied
-    scale = 0.9 + 0.2 * ((index * 0.618) % 1)
-
-    def stem(height: float, radius: float, rgb) -> str:
-        return _rod((x, y, _SOIL), (x, y, _SOIL + height * scale), radius, rgb,
-                    name=f"plant_{index}")
-
-    def leaves(count: int, height: float, length: float, width: float, tilt: float,
-               rgb, start: float = 0.0) -> List[str]:
-        """A ring of flat leaves growing outwards from the stem."""
-        out = []
-        for k in range(count):
-            yaw = turn + start + 360 * k / count
-            a, b = math.radians(yaw), math.radians(tilt)
-            reach = length * scale / 2
-            out.append(_geom(
-                "ellipsoid", (reach, width * scale / 2, 0.004), rgb,
-                pos=(x + math.cos(a) * math.cos(b) * reach, y + math.sin(a) * math.cos(b) * reach,
-                     _SOIL + height * scale + math.sin(b) * reach),
-                euler=(yaw, -tilt, 0)))
-        return out
-
-    def fruit(count: int, height: float, reach: float, radius: float, colours) -> List[str]:
-        out = []
-        for k in range(count):
-            a = math.radians(turn + 40 + 360 * k / count)
-            out.append(_geom("sphere", (radius,), colours[k % len(colours)], pos=(
-                x + math.cos(a) * reach, y + math.sin(a) * reach, _SOIL + height * scale)))
-        return out
-
-    name = plant["name"].lower()
-    if "lettuce" in name:
-        light, mid = (0.62, 0.82, 0.35), (0.42, 0.68, 0.26)
-        return parts + [
-            _geom("ellipsoid", (0.024, 0.024, 0.034), light, pos=(x, y, _SOIL + 0.03),
-                  name=f"plant_{index}"),
-            *leaves(7, 0.008, 0.085, 0.055, 22, mid), *leaves(6, 0.012, 0.062, 0.045, 50, light, 25)]
-    if "scallion" in name:
-        green = (0.28, 0.60, 0.30)
-        blades = []
-        for k in range(6):
-            a = math.radians(turn + 60 * k)
-            blades.append(_rod((x, y, _SOIL + 0.02),
-                               (x + math.cos(a) * 0.035, y + math.sin(a) * 0.035,
-                                _SOIL + (0.12 + 0.01 * (k % 3)) * scale), 0.0035, green))
-        return parts + [stem(0.045, 0.008, (0.90, 0.93, 0.82)), *blades]
-    if "marigold" in name:
-        green, orange = (0.25, 0.50, 0.22), (0.98, 0.58, 0.10)
-        flowers = fruit(3, 0.105, 0.040, 0.017, [orange, (1.0, 0.75, 0.15)])
-        return parts + [stem(0.115, 0.004, green), *leaves(6, 0.03, 0.075, 0.03, 20, green),
-                        *leaves(5, 0.06, 0.055, 0.025, 40, green, 30), *flowers,
-                        _geom("sphere", (0.021,), orange, pos=(x, y, _SOIL + 0.118 * scale))]
-    if "pepper" in name:
-        green = (0.16, 0.42, 0.20)
-        return parts + [stem(0.13, 0.005, green), *leaves(5, 0.05, 0.085, 0.040, 15, green),
-                        *leaves(5, 0.09, 0.070, 0.036, 30, green, 36),
-                        *fruit(3, 0.062, 0.042, 0.013, [(0.85, 0.15, 0.12), (0.98, 0.78, 0.15)])]
-    if "tomato" in name:
-        green = (0.22, 0.48, 0.20)
-        return parts + [stem(0.15, 0.005, green), *leaves(5, 0.04, 0.090, 0.035, 10, green),
-                        *leaves(5, 0.08, 0.080, 0.032, 20, green, 36),
-                        *leaves(4, 0.12, 0.055, 0.026, 35, green, 10),
-                        *fruit(4, 0.070, 0.036, 0.013, [(0.88, 0.16, 0.12)])]
-    # Basil and spearmint: small leafy bushes.
-    green = (0.30, 0.62, 0.42) if "mint" in name else (0.30, 0.65, 0.22)
-    return parts + [stem(0.095, 0.004, green), *leaves(5, 0.025, 0.075, 0.042, 15, green),
-                    *leaves(5, 0.055, 0.062, 0.036, 28, green, 36),
-                    *leaves(4, 0.085, 0.042, 0.026, 45, green, 15)]
+    return [_geom("cylinder", (0.13, 0.004), _DRY_SOIL, pos=(x, y, _SOIL), name=f"soil_{index}", group=STAND_IN_GROUP),
+            _geom("cylinder", (0.02, height / 2), _LEAF, pos=(x, y, _SOIL + height / 2), name=f"plant_{index}",
+                  group=STAND_IN_GROUP)]

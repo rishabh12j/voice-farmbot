@@ -1,0 +1,30 @@
+Plants and soil in the GrowMate demo
+====================================
+
+Leaf photos and grown shapes: tomato, pepper and lettuce
+    Helios, by the Plant Simulation Lab, University of California, Davis
+    https://github.com/PlantSimulationLab/Helios
+    GNU Lesser General Public License 2.1 or later (helios-license.txt)
+    Changed: leaves cut along their outlines and brightened; plants shrunk,
+    with larger leaves and thicker stems; fruit added.
+
+Basil leaf
+    "Basil" by Jennifer C.
+    https://commons.wikimedia.org/wiki/File:Basil_(4164304153).jpg
+    Creative Commons Attribution 2.0 (https://creativecommons.org/licenses/by/2.0/)
+    Changed: one leaf cut out and flattened, its glare removed, veins strengthened.
+
+Marigold petals
+    "French marigold, Beechview, 2022-08-21" by Cbaile19
+    https://commons.wikimedia.org/wiki/File:French_marigold,_Beechview,_2022-08-21.jpg
+    CC0 (public domain)
+
+Spearmint and marigold leaves
+    "Nettle Plant" from Poly Haven, https://polyhaven.com/a/nettle_plant
+    CC0 (public domain). A nettle leaf, recoloured, stands in for both.
+
+Soil
+    "Farm Soil" from Poly Haven, https://polyhaven.com/a/farm_soil
+    CC0 (public domain)
+
+None of these people or projects made or checked this demo.

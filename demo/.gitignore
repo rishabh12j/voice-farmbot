@@ -9,3 +9,4 @@ worker/.dev.vars
 web/test-results/
 web/playwright-report/
 farmbot_parts/.cache/
+plants/.cache/

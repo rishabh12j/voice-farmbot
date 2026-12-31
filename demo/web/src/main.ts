@@ -3,6 +3,7 @@ import "./style.css";
 
 import { classify, explain } from "./api.ts";
 import { type Answer, Brain, type State } from "./brain.ts";
+import { loadGarden } from "./plants.ts";
 import * as ui from "./ui.ts";
 import { View } from "./view.ts";
 import { World } from "./world.ts";
@@ -173,9 +174,9 @@ function connect(examples: Example[]) {
 async function start() {
   recorded = await (await fetch("/examples.json")).json();
   connect(recorded.examples);
-  const world = await World.load(`${GEN}scene.xml`);
+  const [world, garden] = await Promise.all([World.load(`${GEN}scene.xml`), loadGarden(`${GEN}plants/`)]);
   try {
-    view = new View(ui.$<HTMLCanvasElement>("canvas"), world);
+    view = new View(ui.$<HTMLCanvasElement>("canvas"), world, garden);
   } catch (err) {
     console.warn(err);
     const note = ui.$(".no-3d");
@@ -186,7 +187,7 @@ async function start() {
   ui.setStatus("Waking the robot up… The first visit can take 15 seconds.");
   await new Promise((painted) => setTimeout(painted, 50));
   brain = await Brain.load(world, GEN);
-  (window as any).growmate = { state: () => brain!.state(), robotTop: () => view?.robotTop() }; // for the tests, and the curious
+  (window as any).growmate = { state: () => brain!.state(), robotTop: () => view?.robotTop(), garden: () => view?.garden() }; // for the tests, and the curious
   ui.setReady("true");
   refresh();
 }

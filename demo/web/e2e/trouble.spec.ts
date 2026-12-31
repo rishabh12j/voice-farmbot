@@ -75,8 +75,9 @@ test("without 3D graphics there is a message, and commands still work", async ({
   await expect(page.getByRole("log")).toContainText("Lights on!");
 });
 
-test("if the garden can't load, it says so", async ({ page }) => {
-  await page.route("**/gen/brain.zip", (route) => route.abort());
-  await page.goto("/");
-  await expect(page.getByRole("status")).toContainText("didn't load", { timeout: 60_000 });
-});
+for (const file of ["brain.zip", "plants/plants.bin", "plants/leaves.webp"])
+  test(`if the garden can't load (${file}), it says so`, async ({ page }) => {
+    await page.route(`**/gen/${file}`, (route) => route.abort());
+    await page.goto("/");
+    await expect(page.getByRole("status")).toContainText("didn't load", { timeout: 60_000 });
+  });

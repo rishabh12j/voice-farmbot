@@ -14,7 +14,8 @@ from _harness import GH1_CONFIG, GH1_MAP, run_tests
 
 import mujoco  # noqa: E402
 
-from growmate_demo.scene import PROBE_OFFSET_MM, SOIL_Z_MM, build_scene  # noqa: E402
+from growmate_demo.scene import (  # noqa: E402
+    PROBE_OFFSET_MM, SOIL_Z_MM, STAND_IN_GROUP, build_scene, plant_looks)
 
 XML, GARDEN = build_scene(GH1_MAP, GH1_CONFIG)
 MODEL = mujoco.MjModel.from_xml_string(XML)
@@ -116,15 +117,20 @@ def test_plants_clear_the_travelling_tools():
     lowest_tool_part = min(heights(g)[0] - DATA.body(name).xpos[2]
                            for name in GARDEN["tools"] for g in shapes_of(name))
     rack_travel = max(t["z"] for t in GARDEN["tools"].values()) / 1000 + 0.08
-    checked = 0
-    for g in range(MODEL.ngeom):
-        geom, pos = MODEL.geom(g), DATA.geom(g).xpos
-        near_plant = min(math.dist(pos[:2] * 1000, p[2:]) for p in PLANTS) < 130
-        if geom.bodyid[0] == 0 and near_plant and not geom.name.startswith(("soil_", "bed", "floor")):
-            top = heights(g)[1]
-            assert top < rack_travel + lowest_tool_part, f"{geom.name or g} top {top:.3f}"
-            checked += 1
-    assert checked > 5 * len(PLANTS)
+    for index, *_ in PLANTS:
+        top = heights(f"plant_{index}")[1]
+        assert top < rack_travel + lowest_tool_part, f"plant_{index} top {top:.3f}"
+
+
+def test_stand_ins_are_as_tall_as_the_plants_the_page_draws():
+    """MuJoCo has one plain post per plant; the page draws the real models."""
+    soil = heights_of_box_top("bed_soil")
+    looks = plant_looks(GARDEN)
+    for index, *_ in PLANTS:
+        for part in ("plant", "soil"):
+            assert MODEL.geom(f"{part}_{index}").group[0] == STAND_IN_GROUP
+        low, high = heights(f"plant_{index}")
+        assert abs(low - soil) < 0.001 and abs(high - soil - looks[index]["height"]) < 0.001, index
 
 
 if __name__ == "__main__":
