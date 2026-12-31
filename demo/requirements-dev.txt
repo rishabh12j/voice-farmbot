@@ -1,0 +1,7 @@
+# Python environment for the demo tests (python -m venv venv-demo)
+mujoco==4.2.0
+py_trees==2.4.0
+pydantic>=2.9
+pyyaml>=6.0
+fastapi>=0.110
+httpx>=0.27
