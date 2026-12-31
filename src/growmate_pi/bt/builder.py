@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import time as _time
 import uuid as _uuid
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import py_trees
 
@@ -152,6 +152,51 @@ def _move_to_named_target(
         CheckBounds(garden),
         MoveTo(bridge, verify=True, timeout_s=MOVE_TIMEOUT_S,
                check_mm=garden.position_verify_mm()),
+    ]
+
+
+def _named_target_xy(garden: GardenConfig, target: str) -> Tuple[float, float]:
+    """(x, y) of a target ``_target_resolvable`` has already accepted, from the
+    same sources in the same order as ``_move_to_named_target``."""
+    from growmate_pi.intent_server import find_plants_by_species
+
+    matches = find_plants_by_species(target)
+    if matches:
+        return float(matches[0]["x"]), float(matches[0]["y"])
+    place = garden.resolve_target(target)
+    return float(place.x), float(place.y)
+
+
+def _dip_probe(
+    bridge: FarmBotROS2Bridge,
+    garden: GardenConfig,
+    x: float,
+    y: float,
+    label: str,
+    read: py_trees.behaviour.Behaviour,
+) -> List[py_trees.behaviour.Behaviour]:
+    """Travel beside (x, y), lower the soil probe, ``read``, raise it again.
+
+    Only for gardens that set ``soil.probe_z``. Each of the three moves has its
+    own CheckBounds, so a bad depth or offset fails closed. The lower and raise
+    names reuse the weeder's ``Plunge``/``Raise`` prefixes so a failure is
+    spoken the same way.
+    """
+    probe_z, offset_x = garden.soil_probe()
+    px = x + offset_x
+
+    def guarded(z: float, step: str) -> List[py_trees.behaviour.Behaviour]:
+        return [
+            CheckBounds(garden, x=px, y=y, z=z, name=f"CheckBounds.{step}({label})"),
+            MoveTo(bridge, x=px, y=y, z=z, verify=True, timeout_s=MOVE_TIMEOUT_S,
+                   name=f"{step}({label})", check_mm=garden.position_verify_mm()),
+        ]
+
+    return [
+        *guarded(0.0, "MoveTo.sense"),
+        *guarded(probe_z, "Plunge.probe"),
+        read,
+        *guarded(0.0, "Raise.probe"),
     ]
 
 
@@ -558,14 +603,20 @@ def _tree_water_smart(bridge, garden, intent: Intent) -> py_trees.behaviour.Beha
         children.extend([
             CheckEstop(name=f"CheckEstop.sense({i})"),
             StepNotify(i, f"checking {pname} ({i}/{total})", name=f"Sense({i}/{total})"),
-            # Bounds prefix before the sense move (fail-closed).
-            CheckBounds(garden, x=x, y=y, z=0.0, name=f"CheckBounds.sense({pname})"),
-            MoveTo(bridge, x=x, y=y, z=0.0, verify=True, timeout_s=MOVE_TIMEOUT_S,
-                   name=f"MoveTo.sense({pname})",
-                   check_mm=garden.position_verify_mm()),
-            RecordSoil(bridge, state["readings"], pidx, pname,
-                       dry_above=dry_above, wet_below=wet_below),
         ])
+        read = RecordSoil(bridge, state["readings"], pidx, pname,
+                          dry_above=dry_above, wet_below=wet_below)
+        if garden.soil_probe() is not None:
+            children.extend(_dip_probe(bridge, garden, x, y, pname, read))
+        else:
+            children.extend([
+                # Bounds prefix before the sense move (fail-closed).
+                CheckBounds(garden, x=x, y=y, z=0.0, name=f"CheckBounds.sense({pname})"),
+                MoveTo(bridge, x=x, y=y, z=0.0, verify=True, timeout_s=MOVE_TIMEOUT_S,
+                       name=f"MoveTo.sense({pname})",
+                       check_mm=garden.position_verify_mm()),
+                read,
+            ])
 
     # --- Pass 2: water only the dry ones with the nozzle ---
     children.append(EnsureTool(bridge, "watering_nozzle", tools,
@@ -971,6 +1022,15 @@ def _tree_check_sensor(bridge, garden, intent: Intent) -> py_trees.behaviour.Beh
     if target and not _target_resolvable(garden, target):
         return _refuse_unknown_target("Check sensor at", target)
 
+    dips = garden.soil_probe() is not None
+    if dips and not target:
+        # Fetching the probe leaves the gantry at the tool rack, so "here" is
+        # not a place to lower it. Ask instead.
+        return _seq(
+            "Check sensor (no target)",
+            Respond("Which plant should I check? Try saying 'check the basil'."),
+        )
+
     total = 3 if intent.target else 2
     children = [
         TaskBoundary("start", task_id=_uuid.uuid4().hex[:8],
@@ -987,15 +1047,21 @@ def _tree_check_sensor(bridge, garden, intent: Intent) -> py_trees.behaviour.Beh
         # source as move/water, not the stale config.
         children.append(StepNotify(2, f"moving to the {intent.target}",
                                    name=f"Step(2/{total})"))
-        children.extend(_move_to_named_target(bridge, garden, intent.target))
+        if not dips:
+            children.extend(_move_to_named_target(bridge, garden, intent.target))
     children.append(StepNotify(total, "reading the soil",
                                name=f"Step({total}/{total})"))
     # ReadSensor speaks the result ("the soil reads 512 — that's moist"), so no
     # trailing generic Respond — that would talk over the real reading. While
     # uncalibrated it speaks the raw value without a dry/wet verdict (F4).
     dry_above, wet_below = garden.soil_thresholds()
-    children.append(ReadSensor(bridge, dry_above=dry_above, wet_below=wet_below,
-                               calibrated=garden.soil_calibrated()))
+    read = ReadSensor(bridge, dry_above=dry_above, wet_below=wet_below,
+                      calibrated=garden.soil_calibrated())
+    if dips:
+        x, y = _named_target_xy(garden, target)
+        children.extend(_dip_probe(bridge, garden, x, y, target, read))
+    else:
+        children.append(read)
     children.append(TaskBoundary("end", name="EndTask"))
     return _seq(f"Check sensor at {intent.target or 'current'}", *children)
 

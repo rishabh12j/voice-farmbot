@@ -236,6 +236,20 @@ class GardenConfig:
         """
         return bool(self.soil.get("calibrated", False))
 
+    def soil_probe(self) -> Optional[Tuple[float, float]]:
+        """(probe_z, offset_x) in mm for reading the soil, or None when unset.
+
+        ``soil.probe_z`` is how far to lower the probe before a reading; it
+        should match the depth the thresholds were calibrated at.
+        ``soil.probe_offset_mm`` moves the probe that far along +x so it goes
+        in beside the plant rather than through its stem. Without ``probe_z``
+        the trees read at the top of travel, as they always have.
+        """
+        if self.soil.get("probe_z") is None:
+            return None
+        return (float(self.soil["probe_z"]),
+                float(self.soil.get("probe_offset_mm", 0.0)))
+
     def position_verify_mm(self) -> Optional[float]:
         """Tolerance (mm) for post-move position verification, or None when
         disabled. A verified MoveTo only reports SUCCESS once the live R82
