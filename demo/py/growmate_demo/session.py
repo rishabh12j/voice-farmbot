@@ -39,8 +39,7 @@ _STEPS_PER_TICK = round(1 / (executor.TICK_HZ * STEP_S))
 _STOP_WORDS = ("stop", "halt", "emergency", "freeze", "abort")
 _CONFIRM_FROM_PLANTS = 5
 
-_NEEDS_CAMERA_OR_WEEDER = {"photo", "panorama", "scan_weeds", "clear_weeds", "scan_bed",
-                           "find_plants", "label_plants"}
+_NEEDS_CAMERA = {"photo", "panorama", "scan_bed", "find_plants", "label_plants"}
 _NOT_UNDERSTOOD = "I didn't understand that. Could you try again?"
 _NO_CAMERA = ("The camera and weeding jobs aren't in this demo. "
               "Try asking me to water something or check its soil.")
@@ -52,6 +51,9 @@ _LONGEST_REPLY = 300
 
 
 class DemoSession:
+    _cant = _NEEDS_CAMERA | {"scan_weeds", "clear_weeds"}
+    _why_not = _NO_CAMERA
+
     def __init__(self, world, state_dir: Path, config_path: Path):
         """``state_dir`` must hold ``active_map.yaml``, as on the robot."""
         os.environ["FARMBOT_STATE_DIR"] = str(state_dir)
@@ -115,8 +117,8 @@ class DemoSession:
         if "emergency_stop" in actions:
             self.stop()
             return {"kind": "stopped", "say": "Emergency stop, robot halted."}
-        if actions & _NEEDS_CAMERA_OR_WEEDER:
-            return _say(_NO_CAMERA)
+        if actions & self._cant:
+            return _say(self._why_not)
         if "check_moisture" in actions:
             return _say(_NO_MOISTURE_SWEEP)
         if actions == {"general_question"}:

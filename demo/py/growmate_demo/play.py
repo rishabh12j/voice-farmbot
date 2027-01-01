@@ -7,6 +7,7 @@ so a plant added here is a plant it can look after.
 
 from __future__ import annotations
 
+import math
 from collections import Counter
 from pathlib import Path
 from typing import Callable, List, Optional
@@ -14,14 +15,18 @@ from typing import Callable, List, Optional
 import yaml
 
 from growmate_demo.garden import KINDS, SETTINGS, Garden, GardenError, Plant
-from growmate_demo.season import DRY_BELOW, Season, droop
-from growmate_demo.session import DemoSession, _say
+from growmate_demo.season import DRY_BELOW, WEED_CLEAR_MM, Season, droop
+from growmate_demo.session import _NEEDS_CAMERA, DemoSession, _say
+from growmate_pi import intent_server
 
 _NEW_SOIL = 0.5         # moisture around something just planted
 _MOST_UNDO = 50
+_WEEDER_REACH_MM = 60
 _BED_SIZE = ("length", "width")     # needs a new scene, so not a setting to flip
 
 _NOTHING_PLANTED = "Nothing is planted in this bed yet, so there's nothing to water."
+_NO_WEEDS = "There are no weeds in the bed right now."
+_ON_A_WEED = "There's a weed there. Ask the robot to clear the weeds first."
 _WAIT = "The robot is working. Wait until it has finished, or press stop."
 _ODD = "That didn't work. Please try again."
 _ROUTINES = {
@@ -31,6 +36,10 @@ _ROUTINES = {
 
 
 class GardenSession(DemoSession):
+    _cant = _NEEDS_CAMERA
+    _why_not = ("The camera jobs aren't in this game. "
+                "Try asking me to water the dry ones, or to clear the weeds.")
+
     def __init__(self, world, state_dir: Path, base_config: Path, garden: Garden):
         """``base_config`` is the full-size greenhouse's; this bed's own copy of
         it, and its plant map, go in ``state_dir``."""
@@ -44,6 +53,9 @@ class GardenSession(DemoSession):
             garden.fit(yaml.safe_load(Path(base_config).read_text(encoding="utf-8"))),
             sort_keys=False, allow_unicode=True), encoding="utf-8")
         super().__init__(world, state_dir, config)
+        # Where the brain looks for what the camera has found. Here the game tells it.
+        self._weed_list = state_dir / "other_plants.yaml"
+        intent_server._camera_handler_config = lambda name: state_dir / name
 
         start = garden.progress or garden.opening()
         for index, moisture in zip(garden.plants, start["moisture"]):
@@ -52,7 +64,9 @@ class GardenSession(DemoSession):
         self.season.carry_on(start["day"], start["tick"], start["weeds"])
         self._harvest = dict(start["harvest"])
         self._waterings = start["waterings"]
+        self._pulled = start["pulled"]
         self.robot.on_watered = self._count_watering
+        self.robot.on_weeding = self._pull_weeds
         self.robot.pace = "game"
         self._paused = False
         self._note: Optional[dict] = None       # about this morning's routine
@@ -64,7 +78,29 @@ class GardenSession(DemoSession):
         # own map-based program, which this robot doesn't have.
         if not self.plot.plants and any(i["action"] in ("water_all", "water_smart") for i in items):
             return _say(_NOTHING_PLANTED)
+        weeds = self.season.weeds
+        self._weed_list.write_text(yaml.safe_dump([[list(at), 30.0, False, True] for at in weeds.values()]),
+                                   encoding="utf-8")
+        items = [self._just_say(self._weed_count()) if i["action"] == "scan_weeds"
+                 else self._just_say(_NO_WEEDS) if i["action"] == "clear_weeds" and not weeds
+                 else i for i in items]
         return super()._act(text, items, confirmed)
+
+    @staticmethod
+    def _just_say(words: str) -> dict:
+        return {"action": "general_question", "target": None, "response": words}
+
+    def _weed_count(self) -> str:
+        count = len(self.season.weeds)
+        if not count:
+            return _NO_WEEDS
+        return f"There {'is 1 weed' if count == 1 else f'are {count} weeds'} in the bed. Say 'clear the weeds' and I'll go over {'it' if count == 1 else 'them'}."
+
+    def _pull_weeds(self, x: float, y: float) -> None:
+        for index, (wx, wy) in list(self.season.weeds.items()):
+            if math.hypot(wx - x, wy - y) <= _WEEDER_REACH_MM:
+                del self.season.weeds[index]
+                self._pulled += 1
 
     # ---------- Changing the garden -------------------------------------------
 
@@ -91,7 +127,15 @@ class GardenSession(DemoSession):
 
     def spot_problem(self, x: float, y: float, moving: Optional[int] = None) -> Optional[str]:
         """Why nothing can be planted there, or None. ``moving``: the plant that is being moved."""
-        return self.plot.spot_problem(x, y, moving)
+        problem = self.plot.spot_problem(x, y, moving)
+        if not problem and any(math.hypot(wx - x, wy - y) < WEED_CLEAR_MM for wx, wy in self.season.weeds.values()):
+            return _ON_A_WEED       # the weeder would come down right beside it
+        return problem
+
+    def _check_spot(self, x: float, y: float, moving: Optional[int] = None) -> None:
+        problem = self.spot_problem(x, y, moving)
+        if problem:
+            raise GardenError(problem)
 
     def resized(self, length: float, width: float) -> dict:
         """This garden in a bed of another size, as a saved one to open, and
@@ -120,6 +164,7 @@ class GardenSession(DemoSession):
             self.plot.set(name, value)
 
     def _add(self, kind: str, x: float, y: float) -> int:
+        self._check_spot(x, y)
         index = self.plot.add(kind, x, y)
         self._tell_robot(index, _NEW_SOIL)
         self._can_undo(lambda: self._take_out(index))
@@ -127,6 +172,7 @@ class GardenSession(DemoSession):
 
     def _move(self, index: int, x: float, y: float) -> int:
         plant = self.plot.find(index)
+        self._check_spot(x, y, moving=index)
         before = (plant.x, plant.y)
 
         def put_back():
@@ -233,7 +279,7 @@ class GardenSession(DemoSession):
             "growth": [p.growth for p in plants.values()],
             "moisture": [self.robot.moisture[i] for i in plants],
             "weeds": [list(at) for at in self.season.weeds.values()],
-            "harvest": self._harvest, "waterings": self._waterings})
+            "harvest": self._harvest, "waterings": self._waterings, "pulled": self._pulled})
 
     def share(self) -> str:
         """The layout and settings only."""
@@ -258,6 +304,6 @@ class GardenSession(DemoSession):
             "settings": {name: getattr(plot, name) for name in SETTINGS},
             "plants": plants,
             "weeds": {str(i): list(at) for i, at in season.weeds.items()},
-            "tally": {"harvest": dict(self._harvest), "waterings": self._waterings},
+            "tally": {"harvest": dict(self._harvest), "waterings": self._waterings, "weeds": self._pulled},
             "note": self._note, "can_undo": bool(self._undo),
         }}

@@ -1,5 +1,5 @@
-/** Small signs over the plants that need something: a drop for water, a tick
- * for ready to pick. The panel says the same in words. */
+/** Small signs over what needs something: a drop for water, a tick for ready to
+ * pick, a sprout for a weed. The panel says the same in words. */
 import * as THREE from "three";
 
 const SIZE_PX = matchMedia("(max-width: 820px)").matches ? 24 : 30;
@@ -48,6 +48,23 @@ export const thirstySign = () => new Sign((pen) => {
   pen.bezierCurveTo(19, 30, 26, 23, 32, 13);
   pen.fill();
 }, "#1769aa");
+
+export const weedSign = () => new Sign((pen) => {
+  pen.lineWidth = 5;
+  pen.lineCap = "round";
+  pen.beginPath();
+  pen.moveTo(32, 49);
+  pen.lineTo(32, 31);
+  pen.stroke();
+  pen.fillStyle = "#ffffff";
+  for (const side of [-1, 1]) {
+    pen.beginPath();
+    pen.moveTo(32, 33);
+    pen.bezierCurveTo(32 + side * 2, 20, 32 + side * 12, 16, 32 + side * 19, 17);
+    pen.bezierCurveTo(32 + side * 18, 27, 32 + side * 12, 34, 32, 33);
+    pen.fill();
+  }
+}, "#9a4a00");
 
 export const ripeSign = () => new Sign((pen) => {
   pen.lineWidth = 7;

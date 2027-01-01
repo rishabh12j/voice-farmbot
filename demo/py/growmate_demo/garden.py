@@ -138,7 +138,8 @@ class Garden:
                         for w in got["weeds"])
                 and isinstance(got.get("harvest"), dict)
                 and all(k in labels and whole(n, 0, _BIGGEST_COUNT) for k, n in got["harvest"].items())
-                and whole(got.get("waterings"), 0, _BIGGEST_COUNT)):
+                and whole(got.get("waterings"), 0, _BIGGEST_COUNT)
+                and whole(got.get("pulled"), 0, _BIGGEST_COUNT)):
             raise GardenError(_BROKEN)
         self.progress = got
         for plant, growth in zip(self.plants.values(), got["growth"]):
@@ -155,7 +156,7 @@ class Garden:
         """The progress of a garden nobody has played yet."""
         return {"day": 1, "tick": 0, "growth": [p.growth for p in self.plants.values()],
                 "moisture": [_START_MOISTURE[i % 3] for i in range(len(self.plants))],
-                "weeds": [], "harvest": {}, "waterings": 0}
+                "weeds": [], "harvest": {}, "waterings": 0, "pulled": 0}
 
     def set(self, name: str, value) -> None:
         """Change a setting. Only the listed choices are allowed."""
@@ -214,6 +215,8 @@ class Garden:
             full = config["robot"]["workspace"]["y_max"]
             place["position"]["y"] = round(place["position"]["y"] * reach["y_max"] / full)
         fitted["robot"]["workspace"] = reach
+        # Right for this drawn soil only. On a real bed it has to be measured.
+        fitted["weeding"] = {"plunge_z": -445}
         fitted["safety"]["workspace_bounds"].update(x=[0, reach["x_max"]], y=[0, reach["y_max"]])
         return fitted
 

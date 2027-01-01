@@ -152,10 +152,10 @@ test("signs stand over the plants that need something", async ({ page }) => {
     saved.progress.growth = saved.progress.growth.map((_: number, i: number) => (i < 2 ? 1 : 0.3));
     saved.progress.moisture = saved.progress.moisture.map((_: number, i: number) => (i % 4 === 0 ? 0.1 : 0.9));
   });
-  const { signs } = await hook<{ signs: { thirsty: number[]; ripe: number[] } }>(page, "garden");
-  expect(signs).toEqual({ thirsty: [5, 9], ripe: [1, 2] }); // plant 1 is dry too, but picking comes first
+  const { signs } = await hook<{ signs: object }>(page, "garden");
+  expect(signs).toEqual({ thirsty: [5, 9], ripe: [1, 2], weeds: [] }); // plant 1 is dry too, but picking comes first
   await enter(page, "Maynooth garden");
-  expect((await hook<{ signs: object }>(page, "garden")).signs).toEqual({ thirsty: [], ripe: [] });
+  expect((await hook<{ signs: object }>(page, "garden")).signs).toEqual({ thirsty: [], ripe: [], weeds: [] });
 });
 
 test("on a laptop, the robot's steps stay on screen while it works", async ({ page }) => {

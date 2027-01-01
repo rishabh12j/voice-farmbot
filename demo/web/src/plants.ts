@@ -168,6 +168,8 @@ function geometry({ raw }: GardenFiles, m: Model): THREE.BufferGeometry {
 const WET_WIDTH = 0.15; // how far a watering spreads from the stem, m
 const TEXEL = 0.0125; // m of soil per point of the wetness map
 const PICTURE = 1.05; // m of soil the photo covers
+// The photo's own colour is multiplied by these. Darker would look like wetter.
+const KINDS: Record<string, [number, number, number]> = { loam: [1, 1, 1], sandy: [1.32, 1.2, 0.98], clay: [1.18, 0.82, 0.68] };
 
 /** The top of the bed: a photo of soil that darkens where it has been watered. */
 export class Soil {
@@ -176,6 +178,7 @@ export class Soil {
   private spots: ReadonlyMap<number, { x: number; y: number }> = new Map();
   private moisture = new Map<number, number>();
   private drawnAs = "";
+  private readonly tint = new THREE.Color(1, 1, 1);
   private readonly columns: number;
   private readonly rows: number;
 
@@ -211,11 +214,12 @@ export class Soil {
     });
     material.onBeforeCompile = (shader) => {
       shader.uniforms.wetness = { value: this.map };
+      shader.uniforms.tint = { value: this.tint };
       shader.vertexShader = shader.vertexShader
         .replace("#include <common>", "#include <common>\nattribute vec2 place;\nvarying vec2 vPlace;")
         .replace("#include <begin_vertex>", "#include <begin_vertex>\nvPlace = place;");
       shader.fragmentShader = shader.fragmentShader
-        .replace("#include <common>", "#include <common>\nuniform sampler2D wetness;\nvarying vec2 vPlace;")
+        .replace("#include <common>", "#include <common>\nuniform sampler2D wetness;\nuniform vec3 tint;\nvarying vec2 vPlace;")
         .replace(
           "#include <map_fragment>",
           `#include <map_fragment>
@@ -224,13 +228,18 @@ export class Soil {
           float patches = texture2D(map, vMapUv * 0.23 + 0.4).g;
           float grey = dot(diffuseColor.rgb, vec3(0.4, 0.4, 0.2)) * (0.98 + 0.75 * patches);
           vec3 loam = mix(diffuseColor.rgb, grey * vec3(1.18, 1.0, 0.84), 0.62);
-          diffuseColor.rgb = loam * mix(vec3(3.1, 3.0, 2.9), vec3(0.62, 0.52, 0.45), wet);`,
+          diffuseColor.rgb = loam * tint * mix(vec3(3.1, 3.0, 2.9), vec3(0.62, 0.52, 0.45), wet);`,
         )
         .replace("#include <roughnessmap_fragment>", "#include <roughnessmap_fragment>\nroughnessFactor = mix(1.0, 0.8, wet);");
     };
     this.mesh = new THREE.Mesh(ground, material);
     this.mesh.position.set(bed.x, bed.y, bed.z);
     this.mesh.receiveShadow = true;
+  }
+
+  /** `soil`: as in the garden's settings. */
+  colour(soil: string) {
+    this.tint.setRGB(...KINDS[soil]);
   }
 
   /** Bring the picture up to date: where the plants are, and how wet it is around them. */
@@ -271,6 +280,9 @@ export class Soil {
     }
     this.map.needsUpdate = true;
   }
+
+  /** What the photo's colour is multiplied by. */
+  coloured = () => this.tint.toArray();
 
   /** How wet the soil is drawn beside each plant, 0 to 1. */
   drawn(): Record<number, number> {

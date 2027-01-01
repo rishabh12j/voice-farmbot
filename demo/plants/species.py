@@ -1,8 +1,9 @@
-"""The seven plants in gh1's garden, each as a function that builds one.
+"""The seven plants in gh1's garden, and a weed for the game, each as a function
+that builds one.
 
 Tomato, pepper and lettuce are grown by Helios, a plant simulator from UC Davis
 (https://github.com/PlantSimulationLab/PyHelios). It has no basil, spearmint,
-marigold or scallion, so those four are built here.
+marigold or scallion, so those four are built here, and so is the weed.
 
 All of them are young plants, under 18 cm: the robot's tools pass over the bed
 at about 19 cm. Helios's are grown older, then shrunk, with larger leaves and
@@ -328,6 +329,29 @@ def mint(atlas: Atlas, cuts: dict, seed: int) -> Mesh:
         height = 0.155 - 0.060 * far + rng.uniform(-0.01, 0.01)
         leafy_stem(mesh, atlas, rng, [*(away * 0.042 * far), 0], away * (0.05 + 0.24 * far), height,
                    nodes=round(height / 0.0195), leaf=leaf, stem="mint stem", radius=0.0016, turn=k * 50)
+    return mesh
+
+
+def nettle(atlas: Atlas, cuts: dict, seed: int) -> Mesh:
+    """A young stinging nettle: darker than the mint, with broad leaves that
+    taper to a point and stand in crosses up a single stem."""
+    mesh, rng = Mesh(), np.random.default_rng(100 + seed)
+    teeth, places = toothed(6, 0.24)
+
+    def leaf(mesh, start, yaw, share, rng):
+        length = (0.040 - 0.020 * share) * rng.uniform(0.9, 1.1)
+        way = heading(yaw, 12 + 46 * share ** 2 + rng.uniform(-6, 6))
+        stalk = np.asarray(start) + way * 0.010 * (1 - 0.6 * share)
+        tube(mesh, atlas.tile("mint stem"), [start, stalk], 0.0008, 3)
+        blade(mesh, atlas.tile("mint"), stalk, way, level(way), length, length * 0.70, teeth, droop=38, fold=0.36,
+              cup=0.25, stations=places, across=3, tint=shade_of_green(rng) * np.array([0.46, 0.60, 0.50]))
+
+    for k in range(1 + seed % 2):       # one shoot, or two
+        a = math.radians(seed * 80 + k * 180)
+        away = np.array([math.cos(a), math.sin(a)]) * (k > 0 or seed % 2)
+        height = (0.058 if k == 0 else 0.044) + 0.003 * seed
+        leafy_stem(mesh, atlas, rng, [*(away * 0.010), 0], away * 0.16, height,
+                   nodes=4 - k, leaf=leaf, stem="mint stem", radius=0.0017, turn=seed * 35 + k * 45)
     return mesh
 
 

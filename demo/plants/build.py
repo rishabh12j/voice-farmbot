@@ -44,7 +44,7 @@ PHOTOS = {
                      "7d4eeca424f75cb37aecff58c794c5566a2eca2f9dcf1efe417cc5a8a1175a6e"),
 }
 
-# Name in the garden's map -> its models.
+# Name in the garden's map (or the game's) -> its models.
 PLANTS = {
     "Tomato": [lambda a, c, seed=s: species.tomato(a, c, seed) for s in (1, 2, 3)],
     "Mixed Pepper": [lambda a, c, seed=s, skin=k: species.pepper(a, c, seed, skin)
@@ -55,6 +55,8 @@ PLANTS = {
     "Marigold": [lambda a, c, seed=s, p=p: species.marigold(a, c, seed, p)
                  for s, p in ((1, "red petal"), (2, "orange petal"), (3, "red petal"))],
     "Scallion": [lambda a, c, seed=s: species.scallion(a, c, seed) for s in (1, 2, 3)],
+    # The weed in the game. Last, so that adding it left the plants' data as it was.
+    "Nettle": [lambda a, c, seed=s: species.nettle(a, c, seed) for s in (1, 2, 3)],
 }
 
 

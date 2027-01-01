@@ -32,6 +32,7 @@ GARDEN_EXAMPLES = (
     "Water the dry ones",
     "How are the tomatoes?",
     "Water the lettuces, then go home",
+    "Clear the weeds",
     "Water everything",
 )
 

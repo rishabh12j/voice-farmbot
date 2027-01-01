@@ -49,6 +49,10 @@
    "reply": "{\"intents\": [{\"action\": \"water\", \"target\": \"lettuce\", \"question\": null, \"response\": \"Watering the lettuces!\"}, {\"action\": \"go_home\", \"target\": null, \"question\": null, \"response\": \"Heading home.\"}]}"
   },
   {
+   "text": "Clear the weeds",
+   "reply": "{\"intents\": [{\"action\": \"clear_weeds\", \"target\": null, \"question\": null, \"response\": \"Clearing the weeds.\"}]}"
+  },
+  {
    "text": "Water everything",
    "reply": "{\"intents\": [{\"action\": \"water_all\", \"target\": null, \"question\": null, \"response\": \"Watering all plants!\"}]}"
   }

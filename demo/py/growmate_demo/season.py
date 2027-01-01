@@ -25,7 +25,7 @@ CHANGING = (("mild", 0.5), ("hot", 0.3), ("rainy", 0.2))
 GROW = {"quick": 2.0, "normal": 1.0, "slow": 0.5}
 WEEDS_PER_M2 = 0.06             # a day
 WEED_REACH_MM = 250.0           # plants this close to a weed grow at half speed
-_WEED_CLEAR_MM = 130.0          # a weed comes up at least this far from a stem
+WEED_CLEAR_MM = 130.0          # a weed comes up at least this far from a stem
 
 # The brain calls soil dry at a reading of 400 or more; this is the moisture there.
 DRY_BELOW = (476 - 399.5) / (476 - 225)
@@ -126,7 +126,7 @@ class Season:
                 x = round(dice.uniform(200, reach["x_max"] - 100), 1)
                 y = round(dice.uniform(50, reach["y_max"] - 50), 1)
                 others = [(p.x, p.y) for p in self._garden.plants.values()] + list(self.weeds.values())
-                if all(math.hypot(ox - x, oy - y) >= _WEED_CLEAR_MM for ox, oy in others):
+                if all(math.hypot(ox - x, oy - y) >= WEED_CLEAR_MM for ox, oy in others):
                     self._weed(x, y)
                     break
 

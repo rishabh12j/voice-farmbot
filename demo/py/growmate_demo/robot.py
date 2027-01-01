@@ -36,7 +36,8 @@ _PROBE_REACH_MM = 250.0
 _SPRAY_RADIUS_MM = 100.0
 _FULL_WATERING = 0.8
 
-_NOZZLE, _PROBE = "watering_nozzle", "soil_sensor"
+_NOZZLE, _PROBE, _WEEDER = "watering_nozzle", "soil_sensor", "weeder"
+_WEEDS_AT_MM = -430.0   # the weeder's tip is in the soil from about here down
 _SOIL_PIN, _TOOL_PIN = 59, 63
 _TOOL_CMD = re.compile(r"T_([1-5])_([12])")
 
@@ -60,6 +61,7 @@ class VirtualFarmBot:
         self.on_busy: Callable[[bool], None] = lambda busy: None
         self.on_uart: Callable[[str], None] = lambda line: None
         self.on_watered: Callable[[int], None] = lambda index: None     # the plant's number
+        self.on_weeding: Callable[[float, float], None] = lambda x, y: None     # the weeder is in the soil here
 
         self.pace = "demo"
         self.mounted_tool: Optional[str] = None
@@ -119,6 +121,10 @@ class VirtualFarmBot:
         self._world.step(dt)
         if self.pump_on:
             self._wet_soil(dt)
+        if self.mounted_tool == _WEEDER:
+            x, y, z = self._world.position()
+            if z <= _WEEDS_AT_MM:
+                self.on_weeding(x, y)
 
     # ---------- Commands ------------------------------------------------------
 

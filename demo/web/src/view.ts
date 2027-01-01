@@ -1,13 +1,14 @@
 /** Draws the MuJoCo scene with three.js. The robot, tools and bed are the
  * MuJoCo model's own shapes. The plants and the soil are drawn from demo/plants;
- * the light, the ground and the falling water are added here. */
+ * the ground and the falling water are added here, the daylight in sky.ts. */
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 
 import type { Plant, State } from "./brain.ts";
 import { type GardenFiles, type Planted, Plants, Soil, lookOf } from "./plants.ts";
 import { Roam } from "./roam.ts";
-import { ripeSign, thirstySign } from "./signs.ts";
+import { ripeSign, thirstySign, weedSign } from "./signs.ts";
+import { Sky } from "./sky.ts";
 import type { World } from "./world.ts";
 
 const STAND_IN_GROUP = 3; // growmate_demo/scene.py
@@ -36,6 +37,8 @@ export interface Draft {
   y: number;
   ok: boolean;
 }
+/** Which plants have a sign over them, and which weeds. */
+interface Signs { thirsty: number[]; ripe: number[]; weeds: number[] }
 const CLICK_PX = 6; // a pointer that moves further is a drag
 const FINGER_PX = 24; // how close to a small plant still counts as on it
 
@@ -52,6 +55,7 @@ export class View {
   private bed = new THREE.Group();
   private moving: { mesh: THREE.InstancedMesh; slot: number; geom: number }[] = [];
   private plants!: Plants;
+  private weeds!: Plants;
   private soil!: Soil;
   private parts: { mesh: THREE.Mesh; body: number }[] = [];
   private head = 0;
@@ -60,9 +64,10 @@ export class View {
   private marked: number | null = null;
   private planted = new Map<number, Planted>();
   private drafted: Draft | null = null;
-  private signs: { thirsty: number[]; ripe: number[] } = { thirsty: [], ripe: [] }; // over which plants
+  private signs: Signs = { thirsty: [], ripe: [], weeds: [] };
   private readonly thirsty = thirstySign();
   private readonly ripe = ripeSign();
+  private readonly weedy = weedSign();
   private readonly ring = new THREE.Mesh(
     new THREE.RingGeometry(0.105, 0.125, 48),
     new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9 }),
@@ -71,7 +76,7 @@ export class View {
   private readonly drops: THREE.InstancedMesh;
   private readonly led = new THREE.MeshStandardMaterial({ color: 0xf4f4ea, roughness: 0.4 });
   private readonly lamp = new THREE.PointLight(0xffe9c4, 0, 3.5, 1.2);
-  private readonly sun = new THREE.DirectionalLight(0xfff3df, 2.6);
+  private readonly sky = new Sky(this.scene);
   private readonly calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
   private following = false;
   private flying: { to: THREE.Vector3; look: THREE.Vector3 } | null = null;
@@ -95,9 +100,9 @@ export class View {
     this.renderer.toneMapping = THREE.NeutralToneMapping;
 
     this.build(world, false);
-    this.addSurroundings(phone ? 1024 : 2048);
+    this.addSurroundings();
     this.target.renderOrder = 1; // over the soil
-    this.scene.add(this.ring, this.target, this.thirsty.points, this.ripe.points);
+    this.scene.add(this.ring, this.target, this.weedy.points, this.thirsty.points, this.ripe.points);
     this.drops = new THREE.InstancedMesh(
       new THREE.SphereGeometry(0.0055, 8, 6),
       new THREE.MeshStandardMaterial({ color: 0x8fd0f5, roughness: 0.1, transparent: true, opacity: 0.85 }),
@@ -131,6 +136,7 @@ export class View {
       if (thing instanceof THREE.InstancedMesh) thing.dispose();
     });
     this.plants.dispose();
+    this.weeds.dispose();
     this.soil.dispose();
     this.build(world, mine);
     this.look("bed", true); // at once: a click while it glides would miss
@@ -145,6 +151,7 @@ export class View {
     this.size = { length: Math.round(half[bed * 3] * 4) / 2, width: Math.round(half[bed * 3 + 1] * 4) / 2 };
     this.soilZ = at[bed * 3 + 2] + half[bed * 3 + 2];
     this.plants = new Plants(this.files, this.soilZ);
+    this.weeds = new Plants(this.files, this.soilZ);
     this.soil = new Soil(this.files, { x: at[bed * 3], y: at[bed * 3 + 1], width: half[bed * 3] * 2, depth: half[bed * 3 + 1] * 2, z: this.soilZ });
     if (!mine) {
       const planted = new Map(Object.entries(this.files.looks).map(([index, look]): [number, Planted] => {
@@ -156,33 +163,30 @@ export class View {
     }
     this.addShapes();
     this.addParts();
-    this.bed.add(this.soil.mesh, this.plants.group);
+    this.bed.add(this.soil.mesh, this.plants.group, this.weeds.group);
     this.scene.add(this.bed);
     this.fitSurroundings();
-    this.sign({ thirsty: [], ripe: [] });
+    this.sign({ thirsty: [], ripe: [], weeds: [] });
   }
 
-  /** The sun's shadows and the room to roam follow the size of the bed. */
+  /** The daylight and the room to roam follow the size of the bed. */
   private fitSurroundings() {
     const { length, width } = this.size;
     // Anywhere over the bed and a few metres around it, from just above the soil.
     this.room.set(new THREE.Vector3(-5, -8, this.soilZ + 0.06), new THREE.Vector3(length + 6, width + 7, 7));
-    this.sun.target.position.set(2.8 - (6 - length) / 2, 1.4 - (3 - width) / 2, -0.5);
-    this.sun.position.copy(this.sun.target.position).add(new THREE.Vector3(2.4, -4.6, 6.5));
-    const [x, y] = [length / 2 + 1, width / 2 + 1.7];
-    Object.assign(this.sun.shadow.camera, { left: -x, right: x, top: y, bottom: -y, near: 1, far: 14 });
-    this.sun.shadow.camera.updateProjectionMatrix();
+    this.sky.fit(this.size, this.soilZ);
   }
 
-  private sign(signs: { thirsty: number[]; ripe: number[] }) {
+  private sign(signs: Signs) {
     this.signs = signs;
-    const heights = this.plants.heights();
+    const [heights, weeds] = [this.plants.heights(), this.weeds.heights()];
     const over = (index: number) => this.over(index, heights.get(index)!);
     this.thirsty.show(signs.thirsty.map(over));
     this.ripe.show(signs.ripe.map(over));
+    this.weedy.show(signs.weeds.map((index) => this.over(index, weeds.get(index)!, this.weeds)));
   }
 
-  private over = (index: number, height: number) => this.plants.base(index)!.add(new THREE.Vector3(0, 0, height + 0.07));
+  private over = (index: number, height: number, among = this.plants) => among.base(index)!.add(new THREE.Vector3(0, 0, height + 0.07));
 
   /** What's growing in the visitor's own garden right now. */
   tend({ my, moisture }: State) {
@@ -190,9 +194,13 @@ export class View {
     this.planted = new Map(Object.entries(my.plants).map(([index, p]): [number, Planted] =>
       [Number(index), { x: p.x / 1000, y: p.y / 1000, look: lookOf(this.files, Number(index), p.kind), growth: p.growth, droop: p.droop }]));
     this.showPlants();
+    this.weeds.show(new Map(Object.entries(my.weeds).map(([index, [x, y]]): [number, Planted] =>
+      [Number(index), { x: x / 1000, y: y / 1000, look: lookOf(this.files, Number(index), "Nettle"), growth: 1, droop: 0 }])));
+    this.sky.set(my.weather, my.hour);
+    this.soil.colour(String(my.settings.soil));
     this.soil.show(this.planted, Object.entries(moisture).map(([index, wet]) => [Number(index), wet]));
     const which = (is: (p: Plant) => boolean) => Object.entries(my.plants).filter(([, p]) => is(p)).map(([index]) => Number(index));
-    this.sign({ thirsty: which((p) => p.dry && !p.ready), ripe: which((p) => p.ready) });
+    this.sign({ thirsty: which((p) => p.dry && !p.ready), ripe: which((p) => p.ready), weeds: Object.keys(my.weeds).map(Number) });
   }
 
   /** Show something where it would go, or stop showing it. */
@@ -333,7 +341,7 @@ export class View {
   /** What is drawn in the bed: how many plants of each kind, and how wet the
    * soil looks beside each plant, 0 to 1. */
   garden() {
-    return { drawn: this.plants.drawn(), wetness: this.soil.drawn(), heights: Object.fromEntries(this.plants.heights()), signs: this.signs };
+    return { drawn: { ...this.plants.drawn(), ...this.weeds.drawn() }, sky: this.sky.now(), soil: this.soil.coloured(), wetness: this.soil.drawn(), heights: Object.fromEntries(this.plants.heights()), signs: this.signs };
   }
 
   /** How many shapes and pictures the graphics card holds. */
@@ -362,6 +370,7 @@ export class View {
     this.ring.visible = marked !== null;
     if (marked) this.ring.position.copy(marked).setZ(this.soilZ + 0.012);
     this.pour(dt);
+    this.sky.update(dt);
     const lit = this.world.light;
     this.led.emissive.set(lit ? 0xffdf9e : 0x000000);
     this.led.emissiveIntensity = lit ? 2.5 : 0;
@@ -452,26 +461,15 @@ export class View {
     }
   }
 
-  private addSurroundings(shadowSize: number) {
+  private addSurroundings() {
     const dark = matchMedia("(prefers-color-scheme: dark)").matches;
-    const sky = new THREE.Color(dark ? 0x1b2a24 : 0xdfe9e2);
-    this.scene.background = sky;
-    this.scene.fog = new THREE.Fog(sky, 11, 24);
     const ground = new THREE.Mesh(
       new THREE.CircleGeometry(26, 48),
       new THREE.MeshStandardMaterial({ color: dark ? 0x2d3f35 : 0xaebfae, roughness: 1 }),
     );
     ground.position.set(2.8, 1.4, this.soilZ - 0.4);
     ground.receiveShadow = true;
-    this.scene.add(ground);
-
-    this.scene.add(new THREE.HemisphereLight(0xeaf4ff, 0x8a7a62, dark ? 1.1 : 1.7));
-    this.sun.intensity = dark ? 1.7 : 2.6;
-    this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(shadowSize * 2, shadowSize);
-    this.sun.shadow.bias = -0.0004;
-    this.sun.shadow.normalBias = 0.012;
-    this.scene.add(this.sun, this.sun.target, this.lamp);
+    this.scene.add(ground, this.lamp);
   }
 
   // ---- Each frame ----

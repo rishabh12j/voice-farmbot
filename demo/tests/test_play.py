@@ -255,6 +255,117 @@ def test_every_size_of_bed_gets_watered():
         assert rig.dry() == []
 
 
+# ---------- Weeds -----------------------------------------------------------
+
+
+def weedy(*spots, **settings) -> Rig:
+    """A salad bed with weeds at these spots (mm)."""
+    rig = Rig(weather="mild", day_s=600, **settings)
+    rig.s.season.carry_on(3, 0, spots)
+    return rig
+
+
+WEEDS = ((750, 460), (1500, 780), (2100, 200))
+
+
+def test_clear_the_weeds_pulls_them_all_and_no_plants():
+    rig = weedy(*WEEDS)
+    before = {i: (p["x"], p["y"]) for i, p in rig.plants().items()}
+    started = rig.ask("clear_weeds")
+    assert started["understood"][0]["action"] == "clear_weeds"
+    result = rig.finish(started)
+    assert result["status"] == "success" and "can't tell" in result["say"], result
+    assert rig.my()["weeds"] == {} and rig.my()["tally"]["weeds"] == 3
+    assert {i: (p["x"], p["y"]) for i, p in rig.plants().items()} == before
+    assert Rig(text=rig.s.save()).my()["tally"]["weeds"] == 3
+
+
+def test_a_weeder_that_stops_above_the_soil_pulls_nothing():
+    rig = weedy(*WEEDS)
+    rig.s.garden.config["weeding"]["plunge_z"] = -150       # what the real robot used to do
+    assert rig.finish(rig.ask("clear_weeds"))["status"] == "success"
+    assert len(rig.my()["weeds"]) == 3
+
+
+def test_only_the_weeder_pulls_weeds_and_only_close_by():
+    rig = weedy(*WEEDS)
+    rig.finish(rig.ask("check_sensor", "tomato"))           # the probe goes into the soil
+    assert len(rig.my()["weeds"]) == 3
+    rig.s.robot.on_weeding(750 + 61, 460)
+    assert len(rig.my()["weeds"]) == 3
+    rig.s.robot.on_weeding(750 + 59, 460)
+    assert len(rig.my()["weeds"]) == 2
+
+
+def test_stop_while_the_weeder_is_down_then_water():
+    rig = weedy(*WEEDS)
+    rig.ask("clear_weeds")
+    for _ in range(6000):
+        rig.s.advance(0.05)
+        if rig.s.robot.mounted_tool == "weeder" and rig.s.robot.position()[2] < -400:
+            break
+    else:
+        raise AssertionError("the weeder never went down")
+    rig.s.stop()
+    rig.s.advance(1)
+    x, y, z = rig.s.robot.position()
+    assert z < -300
+    rig.s.reset()
+    for _ in range(40):
+        rig.s.advance(0.05)
+        now = rig.s.robot.position()
+        assert max(abs(now[0] - x), abs(now[1] - y)) < 2     # straight up, never through the soil
+    assert now[2] > -2
+    assert rig.finish(rig.ask("water_smart"))["status"] == "success" and rig.dry() == []
+
+
+def test_scan_reports_the_count_without_moving():
+    for spots, words in (((), "no weeds"), (WEEDS[:1], "1 weed "), (WEEDS, "3 weeds ")):
+        rig = weedy(*spots)
+        answer = rig.ask("scan_weeds")
+        assert answer["kind"] == "say" and words in answer["say"], answer
+        assert rig.motion() == []
+
+
+def test_weeding_with_no_weeds_says_so():
+    rig = weedy()
+    answer = rig.ask("clear_weeds")
+    assert answer["kind"] == "say" and "no weeds" in answer["say"] and rig.motion() == []
+
+
+def test_scan_then_water_does_both():
+    rig = weedy(*WEEDS)
+    rig.mark()
+    both = json.dumps({"intents": [json.loads(reply(a))["intents"][0] for a in ("scan_weeds", "water_smart")]})
+    result = rig.finish(rig.s.run("scan for weeds then water the dry ones", both, True))
+    assert "3 weeds" in result["say"] and rig.dry() == [], result
+
+
+def test_photos_are_still_declined():
+    for action in ("photo", "panorama", "scan_bed", "label_plants"):
+        rig = weedy(*WEEDS)
+        answer = rig.ask(action)
+        assert answer["kind"] == "say" and "camera" in answer["say"] and "weeding" not in answer["say"]
+        assert rig.motion() == []
+
+
+def test_nothing_is_planted_on_a_weed():
+    rig = weedy((2400, 600))
+    assert "weed" in rig.s.spot_problem(2450, 650)
+    before = rig.s.save()
+    assert "weed" in rig.s.edit("add", {"kind": "Basil", "x": 2450, "y": 650})["why"]
+    assert "weed" in rig.s.edit("move", {"index": 1, "x": 2450, "y": 650})["why"]
+    assert rig.s.save() == before
+
+
+def test_the_weed_list_stays_in_the_games_own_folder():
+    theirs = REPO / "src" / "camera_handler" / "camera_handler" / "config" / "other_plants.yaml"
+    before = theirs.read_bytes() if theirs.exists() else None
+    rig = weedy(*WEEDS)
+    rig.finish(rig.ask("clear_weeds"))
+    assert (theirs.read_bytes() if theirs.exists() else None) == before
+
+
 # ---------- Days ------------------------------------------------------------
 
 

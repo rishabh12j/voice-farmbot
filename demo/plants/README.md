@@ -9,6 +9,7 @@ What the demo draws in the bed, in `models/`:
 | Spearmint | 1 | `species.py` | a scanned nettle leaf |
 | Marigold | 3 | `species.py` | a photo (petals), the nettle leaf |
 | Scallion | 3 | `species.py` | drawn in `atlas.py` |
+| Nettle, the weed in the game | 3 | `species.py` | the scanned nettle leaf |
 
 Sources and licences are in [CREDITS.txt](CREDITS.txt), which the demo also
 serves. Helios's leaf photos are under the LGPL ([HELIOS-LICENSE.txt](HELIOS-LICENSE.txt)).

@@ -56,6 +56,16 @@ def test_plants_stand_on_the_soil_and_under_the_tools():
         assert abs(z.max() - look["height"]) < 0.001, look["model"]
 
 
+def test_weeds_are_small_and_look_different():
+    weeds = {name: m for name, m in MODELS.items() if m["plant"] == "Nettle"}
+    assert len(weeds) >= 2
+    for name, model in weeds.items():
+        at = arrays(model)[0]
+        assert -0.012 <= at[:, 2].min() <= 0.001 and 0.05 <= at[:, 2].max() < 0.09, name
+        assert np.hypot(at[:, 0], at[:, 1]).max() < 0.06, name      # clear of the nearest stem
+        assert model["triangles"] < 3000, name
+
+
 def test_neighbours_do_not_grow_through_each_other():
     """Leaves may touch, but a plant must not reach another plant's stem."""
     reach = {i: LOOKS[i]["scale"] * np.hypot(*arrays(MODELS[LOOKS[i]["model"]])[0][:, :2].T).max()

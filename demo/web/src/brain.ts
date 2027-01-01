@@ -41,7 +41,7 @@ export interface MyGarden {
   settings: { routine: string } & Record<string, string | number>;
   plants: Record<string, Plant>;
   weeds: Record<string, [number, number]>;
-  tally: { harvest: Record<string, number>; waterings: number };
+  tally: { harvest: Record<string, number>; waterings: number; weeds: number };
   note: { id: number; text: string } | null;
   can_undo: boolean;
 }

@@ -197,6 +197,39 @@
    "uv": 1721484,
    "shade": 1727424,
    "index": 1731880
+  },
+  "nettle_1": {
+   "plant": "Nettle",
+   "vertices": 696,
+   "triangles": 790,
+   "height": 0.0751,
+   "position": 1745320,
+   "normal": 1749496,
+   "uv": 1751584,
+   "shade": 1754368,
+   "index": 1756456
+  },
+  "nettle_2": {
+   "plant": "Nettle",
+   "vertices": 396,
+   "triangles": 450,
+   "height": 0.0796,
+   "position": 1761196,
+   "normal": 1763572,
+   "uv": 1764760,
+   "shade": 1766344,
+   "index": 1767532
+  },
+  "nettle_3": {
+   "plant": "Nettle",
+   "vertices": 696,
+   "triangles": 790,
+   "height": 0.0846,
+   "position": 1770232,
+   "normal": 1774408,
+   "uv": 1776496,
+   "shade": 1779280,
+   "index": 1781368
   }
  }
 }

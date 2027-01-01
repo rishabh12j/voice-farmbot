@@ -185,6 +185,9 @@ export function show(state: State) {
   put($(".thirsty"), list(count(plants.filter((p) => p.dry))) || "Nothing right now");
   put($(".ripe"), list(count(plants.filter((p) => p.ready))) || "Nothing yet");
   put($(".picked"), list(my.tally.harvest) || "Nothing yet");
+  const weeds = Object.keys(my.weeds).length;
+  const cleared = my.tally.weeds ? ` ${my.tally.weeds} cleared so far.` : "";
+  put($(".weeds"), weeds ? `${weeds}. ${weeds === 1 ? "It slows" : "They slow"} the plants near ${weeds === 1 ? "it" : "them"}.` : `None.${cleared}`);
   pickAll.hidden = !ripe().length;
   put(pause, my.paused ? "Carry on" : "Pause days");
   for (const [choice, value] of [[routine, my.settings.routine],
