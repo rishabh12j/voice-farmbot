@@ -4,7 +4,8 @@
  *
  * The page sends only what the visitor said. The prompts, model and limits are
  * set here, so this can't be used as a general-purpose AI. Nothing a visitor
- * says is stored or logged.
+ * says is stored or logged. The only thing kept is how many paid requests there
+ * were today.
  */
 import { Buffer } from "node:buffer";
 
@@ -17,6 +18,7 @@ export interface Env {
   /** A Hugging Face key that can only ask models: `npx wrangler secret put HF_TOKEN`.
    * With it, the AI runs there, paid per request, and Cloudflare is the spare. */
   HF_TOKEN?: string;
+  ALLOWANCE?: DurableObjectNamespace;
 }
 
 const MODEL = "@cf/google/gemma-4-26b-a4b-it";
@@ -24,6 +26,7 @@ const MODEL = "@cf/google/gemma-4-26b-a4b-it";
 const HUGGING_FACE = "https://router.huggingface.co/v1/chat/completions";
 const HF_MODEL = "google/gemma-4-26B-A4B-it";
 const HF_PATIENCE_MS = 8000; // the page gives up after 20 s, and Cloudflare needs its turn
+const PAID_A_DAY = 1000; // for everyone together: about 30 US cents
 const TRANSCRIBER = "@cf/openai/whisper-large-v3-turbo";
 const MAX_TEXT_CHARS = 200;
 const MAX_ANSWER_CHARS = 900;
@@ -81,7 +84,7 @@ async function answer(request: Request, env: Env): Promise<Response> {
 function chat(env: Env, messages: { role: string; content: string }[], settings: object): Promise<Response> {
   const asked = { messages, ...settings, chat_template_kwargs: { enable_thinking: false } };
   return askAI(async () => {
-    if (env.HF_TOKEN) {
+    if (env.HF_TOKEN && (await mayPay(env))) {
       try {
         return { text: said(await askHuggingFace(env.HF_TOKEN, asked)), model: HF_MODEL };
       } catch (err) {
@@ -90,6 +93,37 @@ function chat(env: Env, messages: { role: string; content: string }[], settings:
     }
     return { text: said(await env.AI.run(MODEL as any, asked as any)), model: MODEL };
   });
+}
+
+/** One more paid request today? If that can't be found out, no. */
+async function mayPay({ ALLOWANCE }: Env): Promise<boolean> {
+  try {
+    if (!ALLOWANCE) return false;
+    const reply = await ALLOWANCE.get(ALLOWANCE.idFromName("everyone")).fetch("https://allowance/");
+    return (await reply.json()) === true;
+  } catch (err) {
+    console.error("The daily count failed:", String(err));
+    return false;
+  }
+}
+
+/** Counts the day's paid requests. There is one of these, so nobody gets round
+ * the limit by coming from many places. */
+export class DailyAllowance {
+  state: DurableObjectState;
+
+  constructor(state: DurableObjectState) {
+    this.state = state;
+  }
+
+  async fetch(): Promise<Response> {
+    const day = new Date().toISOString().slice(0, 10);
+    const kept = await this.state.storage.get<{ day: string; used: number }>("paid");
+    const used = kept?.day === day ? kept.used : 0;
+    if (used >= PAID_A_DAY) return Response.json(false);
+    await this.state.storage.put("paid", { day, used: used + 1 });
+    return Response.json(true);
+  }
 }
 
 async function askHuggingFace(key: string, { max_completion_tokens, ...asked }: any): Promise<unknown> {

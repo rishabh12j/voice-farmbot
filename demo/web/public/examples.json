@@ -1,5 +1,5 @@
 {
- "model": "gemma3:4b, run locally",
+ "model": "google/gemma-4-26B-A4B-it",
  "date": "2027-01-01",
  "examples": [
   {
@@ -8,7 +8,7 @@
   },
   {
    "text": "Water the dry marigolds",
-   "reply": "{\"intents\": [{\"action\": \"water_smart\", \"target\": \"marigolds\", \"question\": null, \"response\": \"Watering the dry marigolds.\"}]}"
+   "reply": "{\"intents\": [{\"action\": \"water_smart\", \"target\": \"marigold\", \"question\": null, \"response\": \"Checking which marigolds are dry and watering those.\"}]}"
   },
   {
    "text": "How is the basil doing?",
@@ -16,7 +16,7 @@
   },
   {
    "text": "Water the begonias",
-   "reply": "{\"intents\": [{\"action\": \"water\", \"target\": \"begonias\", \"question\": null, \"response\": \"Watering the begonias!\"}]}"
+   "reply": "{\"intents\": [{\"action\": \"water\", \"target\": \"begonias\", \"question\": null, \"response\": \"Watering the begonias.\"}]}"
   },
   {
    "text": "My knees hurt, please water the spearmint",
@@ -24,7 +24,7 @@
   },
   {
    "text": "Check the tomatoes, then go home",
-   "reply": "{\"intents\": [{\"action\": \"check_sensor\", \"target\": \"tomatoes\", \"question\": null, \"response\": \"Checking the tomatoes.\"}, {\"action\": \"go_home\", \"target\": null, \"question\": null, \"response\": \"Heading home.\"}]}"
+   "reply": "{\"intents\": [{\"action\": \"check_sensor\", \"target\": \"tomato\", \"question\": null, \"response\": \"Checking on the tomatoes.\"}, {\"action\": \"go_home\", \"target\": null, \"question\": null, \"response\": \"Heading home.\"}]}"
   },
   {
    "text": "Pick up the watering nozzle",
@@ -36,22 +36,22 @@
   },
   {
    "text": "Take a photo of the tomatoes",
-   "reply": "{\"intents\": [{\"action\": \"photo\", \"target\": \"tomatoes\", \"question\": null, \"response\": \"Taking a photo of the tomatoes!\"}]}"
+   "reply": "{\"intents\": [{\"action\": \"photo\", \"target\": \"tomatoes\", \"question\": null, \"response\": \"Taking a photo of the tomatoes.\"}]}"
   },
   {
    "text": "When should I plant basil?",
-   "reply": "{\"intents\": [{\"action\": \"general_question\", \"target\": \"basil\", \"question\": \"When should I plant basil in Maynooth, Ireland?\", \"response\": \"Let me look that up.\"}]}",
-   "answer": "In Ireland, you can plant basil after the last frost, which is usually around mid-May. It needs a warm soil temperature of at least 15 degrees Celsius."
+   "reply": "{\"intents\": [{\"action\": \"general_question\", \"target\": \"basil\", \"question\": \"When should I plant basil?\", \"response\": \"Let me look that up for you.\"}]}",
+   "answer": "In Ireland, you should plant basil outside once the nights are warm, usually around late May or June. It loves the sun and hates the cold."
   }
  ],
  "garden": [
   {
    "text": "Water the dry ones",
-   "reply": "{\"intents\": [{\"action\": \"water_smart\", \"target\": null, \"question\": null, \"response\": \"Watering the dry plants now.\"}]}"
+   "reply": "{\"intents\": [{\"action\": \"water_smart\", \"target\": null, \"question\": null, \"response\": \"Watering only the plants that are dry.\"}]}"
   },
   {
    "text": "How is my garden doing?",
-   "reply": "{\"intents\": [{\"action\": \"general_question\", \"target\": null, \"question\": null, \"response\": \"Let me check the status of your garden.\"}]}"
+   "reply": "{\"intents\": [{\"action\": \"general_question\", \"target\": null, \"question\": \"How is the garden doing?\", \"response\": \"Let me check the garden records for you.\"}]}"
   },
   {
    "text": "Sow three basil",
@@ -59,7 +59,7 @@
   },
   {
    "text": "Water the lettuces, then go home",
-   "reply": "{\"intents\": [{\"action\": \"water\", \"target\": \"lettuce\", \"question\": null, \"response\": \"Watering the lettuces!\"}, {\"action\": \"go_home\", \"target\": null, \"question\": null, \"response\": \"Heading home.\"}]}"
+   "reply": "{\"intents\": [{\"action\": \"water\", \"target\": \"lettuce\", \"question\": null, \"response\": \"Watering the lettuce.\"}, {\"action\": \"go_home\", \"target\": null, \"question\": null, \"response\": \"Heading home.\"}]}"
   },
   {
    "text": "Clear the weeds",
@@ -67,16 +67,16 @@
   },
   {
    "text": "Check the moisture",
-   "reply": "{\"intents\": [{\"action\": \"check_moisture\", \"target\": null, \"question\": null, \"response\": \"Checking soil moisture.\"}]}"
+   "reply": "{\"intents\": [{\"action\": \"check_moisture\", \"target\": null, \"question\": null, \"response\": \"Checking moisture.\"}]}"
   },
   {
    "text": "Show me the whole bed",
-   "reply": "{\"intents\": [{\"action\": \"scan_bed\", \"target\": null, \"question\": null, \"response\": \"Scanning the whole bed for plants.\"}]}"
+   "reply": "{\"intents\": [{\"action\": \"panorama\", \"target\": null, \"question\": null, \"response\": \"Taking a panorama of the whole bed.\"}]}"
   },
   {
    "text": "How often should I water basil?",
-   "reply": "{\"intents\": [{\"action\": \"general_question\", \"target\": \"basil\", \"question\": \"How often should I water basil?\", \"response\": \"Let me look that up.\"}]}",
-   "answer": "Basil needs about one inch of water a week, in Ireland. Check the soil – it should be moist but not soggy."
+   "reply": "{\"intents\": [{\"action\": \"general_question\", \"target\": \"basil\", \"question\": \"How often should I water basil?\", \"response\": \"Good question, let me check.\"}]}",
+   "answer": "Water basil when the top inch of soil feels dry to the touch. It likes to stay moist but not soggy, so try to water the base of the plant rather than the leaves."
   },
   {
    "text": "Water everything",

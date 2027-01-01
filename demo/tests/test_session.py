@@ -307,6 +307,19 @@ def test_questions_about_the_robot_get_its_real_tools():
         assert r.s.hear(text)["kind"] == "needs_ai", text
 
 
+def test_asking_whether_a_plant_is_dry_checks_its_soil():
+    """The hosted AI takes it for a gardening question, and the helper can't see the garden."""
+    r = Rig()
+    for text in ("Is the basil dry?", "are the basil plants thirsty", "Is my basil too wet?", "Does the basil need water?"):
+        got = r.run("general_question", "basil", text=text, question=text)
+        assert got["understood"] == [{"action": "check_sensor", "target": "basil"}], (text, got)
+        assert r.s.question(text, reply("general_question", "basil", question=text)) is None
+        r.s.stop(), r.s.reset()
+        r.s.advance(60)
+    for text, target in (("Is the soil too dry for carrots?", "carrots"), ("Is basil a dry climate plant?", "basil"), ("Is the rose dry?", "rose")):
+        assert r.s.question(text, reply("general_question", target, question=text)) == text, text
+
+
 def test_questions_about_the_robot_never_reach_the_helper():
     """It doesn't know, and a small model makes something up: "about 25 kilograms"."""
     r = Rig()

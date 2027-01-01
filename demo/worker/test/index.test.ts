@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 
-import worker, { type Env } from "../src/index.ts";
+import worker, { DailyAllowance, type Env } from "../src/index.ts";
 
 const SITE = "https://demo.example";
 const REPLY = '{"intents":[{"action":"water","target":"marigolds"}]}';
@@ -25,6 +25,15 @@ const env = {
   },
 } as unknown as Env;
 
+/** The day's count of paid requests, kept as Cloudflare would keep it. */
+function allowance() {
+  const kept = new Map<string, unknown>();
+  const counter = new DailyAllowance({
+    storage: { get: async (k: string) => kept.get(k), put: async (k: string, v: unknown) => void kept.set(k, v) },
+  } as any);
+  return { idFromName: (name: string) => name, get: () => ({ fetch: () => counter.fetch() }) };
+}
+
 /** What went to Hugging Face, and what it says back. */
 let sent: { url: string; init: any }[] = [];
 let hugging: () => Promise<Response>;
@@ -37,6 +46,7 @@ beforeEach(() => {
   calls = [];
   sent = [];
   delete (env as any).HF_TOKEN;
+  (env as any).ALLOWANCE = allowance();
   hugging = async () => Response.json({ choices: [{ message: { content: REPLY } }] });
   used = new Map();
   answer = (model) =>
@@ -119,6 +129,30 @@ test("when Hugging Face can't answer, Cloudflare does", async () => {
     assert.deepEqual(await res.json(), { text: REPLY, model: "@cf/google/gemma-4-26b-a4b-it" });
     assert.equal(calls.length, 1);
   }
+});
+
+test("a day's paid requests are limited, and then the free AI answers", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2027-01-01T09:00:00Z") });
+  (env as any).HF_TOKEN = "hf_test";
+  const from = (i: number) => classify({ text: "water the marigolds" }, {}, `10.0.${i >> 4}.${i % 16}`);
+  for (let i = 0; i < 1000; i++) await from(i);
+  assert.equal(sent.length, 1000);
+  assert.equal(calls.length, 0);
+  assert.equal(((await (await from(1000)).json()) as any).model, "@cf/google/gemma-4-26b-a4b-it");
+  assert.equal(sent.length, 1000);
+  t.mock.timers.setTime(new Date("2027-01-02T00:00:01Z").getTime());
+  await from(1001);
+  assert.equal(sent.length, 1001, "a new day starts again");
+});
+
+test("if the count can't be read, nothing is spent", async () => {
+  (env as any).HF_TOKEN = "hf_test";
+  for (const broken of [undefined, { idFromName: () => "x", get: () => ({ fetch: async () => { throw new Error("down"); } }) }]) {
+    (env as any).ALLOWANCE = broken;
+    assert.equal((await classify({ text: "water the marigolds" })).status, 200);
+  }
+  assert.equal(sent.length, 0);
+  assert.equal(calls.length, 2);
 });
 
 test("without a key nothing goes to Hugging Face", async () => {

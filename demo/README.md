@@ -123,7 +123,9 @@ npx wrangler secret put HF_TOKEN      # the published Worker
 ```
 
 For `npx wrangler dev`, put `HF_TOKEN=...` in `demo/worker/.dev.vars` (git-ignored).
-Speech to text stays at Cloudflare.
+Speech to text stays at Cloudflare. At most 1000 requests a day are paid for, about
+30 US cents (`PAID_A_DAY` in `worker/src/index.ts`); after that Cloudflare's free
+allowance answers.
 
 To record those again: `tools/record_examples.py`.
 To compare the hosted AI with the local one on the evaluation corpus:

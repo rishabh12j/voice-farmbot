@@ -100,6 +100,8 @@ _HOW_TO = re.compile(r"(?:how (?:do|can|should|would|does|often|deep|far|long|ma
 _ASKING = re.compile(r"(?:(?:should|do|can|could|may|will|must) (?:i|we|my|the)\b|does\b|is it\b|will\b"
                      r"|what (?:should|can|do|does|grows|causes|is|s|are)\b)")
 _CHECKS = {"check_sensor", "check_moisture"}
+_IS_IT_DRY = re.compile(r"(?:is|are) (?:the|my) (.+?)(?: plants?)? (?:(?:too|very|still|getting) )?(?:dry|thirsty|wet|damp|moist)"
+                        r"|(?:does|do) (?:the|my) (.+?)(?: plants?)? need (?:some |any |more )?water(?:ing)?")
 _PESTS = re.compile(r"\b(?:\w*fly|\w*flies|aphids?|slugs?|snails?|caterpillars?|pests?|bugs?|insects?|mites?|ants?"
                     r"|mildew|blight|mou?ld|fungus|spots?)\b", re.I)
 _LONGEST_SWEEP_S = 4 * 3600.0       # a whole big bed at the real robot's speed
@@ -266,6 +268,10 @@ class DemoSession:
                 _HOW_TO.match(said) or (_ASKING.match(said) and not actions <= _CHECKS and not _TO_SEE & set(_words(text)))
                 or (actions <= {"scan_weeds", "clear_weeds"} and _PESTS.search(text))):
             items = [{"action": "general_question", "question": text.strip(), "response": ""}]
+        dry = _IS_IT_DRY.fullmatch(said)
+        plant = dry and (dry[1] or dry[2])
+        if plant and actions == {"general_question"} and intent_server.find_plants_by_species(plant):
+            items = [{"action": "check_sensor", "target": plant, "response": f"Let me check the {plant}."}]
         for i in items or []:
             if not isinstance(i.get("action"), str) or i["action"] not in AICore.ACTIONS:
                 i["action"] = "general_question"
