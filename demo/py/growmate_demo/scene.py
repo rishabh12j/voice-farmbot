@@ -1,4 +1,5 @@
-"""Builds the MuJoCo scene of the gh1 greenhouse from its map and config.
+"""Builds the MuJoCo scene: the gh1 greenhouse from its map and config, or a
+visitor's own bed.
 
 Positions are in metres with the robot's own origin, so world (x, y, z) is the
 gantry position / 1000. z = 0 is the top of travel.
@@ -39,6 +40,10 @@ _FLOOR = _SOIL - 0.40
 # FarmBot's own layout for a Genesis XL, m: the outside of the bed, and the
 # top of its walls, which carry the gantry's tracks.
 _BED_X, _BED_Y, _BED_TOP, _WALL = (-0.15, 5.85), (-0.02, 2.84), -0.40, 0.04
+_REACH_MM = (5691.2, 2734.0)                 # how far the robot goes over that bed
+# The track and gantry have detail only at their ends. For a smaller bed, what
+# lies past these points (x along the track, y across it, m) slides in.
+_FAR_X, _FAR_Y = 2.7, 1.4
 
 _DRY_SOIL, _WET_SOIL = (0.56, 0.46, 0.37), (0.25, 0.18, 0.14)
 _LEAF = (0.30, 0.58, 0.25)
@@ -71,15 +76,42 @@ def read_garden(map_path, config_path) -> dict:
 
 def build_scene(map_path, config_path) -> Tuple[str, dict]:
     garden = read_garden(map_path, config_path)
-    tools = garden["tools"]
     parts = json.loads(PARTS.read_text(encoding="utf-8"))["bodies"]
-    static = [*_bed(), *_looks("track", parts), *_rack(tools, parts)]
-    for index, look in plant_looks(garden).items():
-        static += _plant(index, garden["plants"][index], look["height"])
-    bodies = [_robot(garden["workspace"], parts), *(_tool(n, t, parts) for n, t in tools.items())]
+    posts = [post for index, look in plant_looks(garden).items()
+             for post in _plant(index, garden["plants"][index], look["height"])]
+    return _scene(garden["tools"], garden["workspace"], parts, posts), garden
+
+
+def garden_scene(config: dict, parts: dict) -> str:
+    """A visitor's bed; ``config`` comes from ``Garden.fit``. Its plants come
+    and go, so only the page has them."""
+    workspace = config["robot"]["workspace"]
+    short = [round((full - workspace[key]) / 1000, 4) for full, key in zip(_REACH_MM, ("x_max", "y_max"))]
+    fitted = {body: [{**m, "vertex": _slide_in(m["vertex"], *short)} for m in meshes]
+              if body in ("track", "gantry") else meshes for body, meshes in parts.items()}
+    return _scene(config["tools"], workspace, fitted, [], *short)
+
+
+def _slide_in(vertex: List[float], short_x: float, short_y: float) -> List[float]:
+    if not (short_x or short_y):
+        return vertex
+    moved = list(vertex)
+    for i in range(0, len(vertex), 3):
+        if vertex[i] > _FAR_X:
+            moved[i] = round(vertex[i] - short_x, 5)
+        if vertex[i + 1] > _FAR_Y:
+            moved[i + 1] = round(vertex[i + 1] - short_y, 5)
+    return moved
+
+
+def _scene(tools: Dict[str, dict], workspace: dict, parts: dict, posts: List[str],
+           short_x: float = 0.0, short_y: float = 0.0) -> str:
+    """``short_x``, ``short_y``: how much smaller the bed is than a Genesis XL's, m."""
+    static = [*_bed(short_x, short_y), *_looks("track", parts), *_rack(tools, parts), *posts]
+    bodies = [_robot(workspace, parts, short_y), *(_tool(n, t, parts) for n, t in tools.items())]
     welds = [w for n, t in tools.items() for w in _welds(n, t)]
     newline = "\n    "
-    xml = f"""<mujoco model="growmate_gh1">
+    return f"""<mujoco model="growmate_gh1">
   <compiler angle="degree" eulerseq="zyx"/>
   <option timestep="0.002" integrator="implicitfast"/>
   <visual>
@@ -108,7 +140,6 @@ def build_scene(map_path, config_path) -> Tuple[str, dict]:
   </actuator>
 </mujoco>
 """
-    return xml, garden
 
 
 # ---------- XML helpers ---------------------------------------------------------
@@ -157,7 +188,7 @@ def _weight(kg: float, half: Sequence[float], pos: Sequence[float]) -> str:
 # ---------- The robot -----------------------------------------------------------
 
 
-def _robot(workspace: dict, parts: dict) -> str:
+def _robot(workspace: dict, parts: dict, short_y: float) -> str:
     limits = {
         "x": (0, workspace["x_max"]), "y": (0, workspace["y_max"]),
         "z": (workspace["z_min"], workspace["z_max"]),
@@ -169,9 +200,9 @@ def _robot(workspace: dict, parts: dict) -> str:
                 f'range="{_nums((lo / 1000 - 0.02, hi / 1000 + 0.02))}"/>')
 
     # The lamp strip runs along the underside of the beam.
-    lamp = _box((-0.036, -0.12, 0.133), (-0.022, 2.86, 0.142), (0.95, 0.95, 0.9), name="led")
+    lamp = _box((-0.036, -0.12, 0.133), (-0.022, 2.86 - short_y, 0.142), (0.95, 0.95, 0.9), name="led")
     return f"""<body name="gantry" gravcomp="1">{joint("x", "1 0 0")}
-      {_weight(20, (0.03, 1.5, 0.03), (-0.03, 1.37, 0.17))}
+      {_weight(20, (0.03, 1.5 - short_y / 2, 0.03), (-0.03, 1.37 - short_y / 2, 0.17))}
       {"".join(_looks("gantry", parts))}{lamp}
       <body name="carriage" gravcomp="1">{joint("y", "0 1 0")}
         {_weight(4, (0.08, 0.07, 0.06), (0, 0, 0.2))}
@@ -219,8 +250,9 @@ def _rack(tools: Dict[str, dict], parts: dict) -> List[str]:
 # ---------- The bed -------------------------------------------------------------
 
 
-def _bed() -> List[str]:
+def _bed(short_x: float, short_y: float) -> List[str]:
     (x0, x1), (y0, y1), t = _BED_X, _BED_Y, _WALL
+    x1, y1 = x1 - short_x, y1 - short_y
     return [
         _geom("plane", (12, 12, 0.1), (0.55, 0.58, 0.56), pos=(2.8, 1.4, _FLOOR), name="floor"),
         _box((x0 + t, y0 + t, _FLOOR), (x1 - t, y1 - t, _SOIL), _DRY_SOIL, name="bed_soil", group=STAND_IN_GROUP),

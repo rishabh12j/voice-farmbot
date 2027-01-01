@@ -43,7 +43,9 @@ class NativeWorld:
         pass  # drawn by the page only
 
     def set_soil(self, index: int, moisture: float) -> None:
-        self._m.geom(f"soil_{index}").rgba[:3] = soil_colour(moisture)
+        patch = mujoco.mj_name2id(self._m, mujoco.mjtObj.mjOBJ_GEOM, f"soil_{index}")
+        if patch >= 0:      # a visitor's own plants aren't in the scene
+            self._m.geom_rgba[patch][:3] = soil_colour(moisture)
 
     def step(self, dt: float) -> None:
         for _ in range(round(dt / self._dt)):

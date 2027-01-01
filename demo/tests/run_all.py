@@ -33,10 +33,10 @@ def run(job) -> tuple:
 
 
 def main() -> int:
-    session = HERE / "test_session.py"
-    jobs = [(session, name) for name in tests_in(session)]
-    jobs.sort(key=lambda job: "any_moment" not in job[1])     # longest first
-    jobs += [(path, None) for path in sorted(HERE.glob("test_*.py")) if path != session]
+    slow = [HERE / "test_session.py", HERE / "test_play.py"]      # run test by test
+    jobs = [(path, name) for path in slow for name in tests_in(path)]
+    jobs.sort(key=lambda job: not any(word in job[1] for word in ("any_moment", "healthy")))    # longest first
+    jobs += [(path, None) for path in sorted(HERE.glob("test_*.py")) if path not in slow]
     with ThreadPoolExecutor(WORKERS) as pool:
         lines = [line for result in pool.map(run, jobs) for line in result]
     print("\n".join(lines))

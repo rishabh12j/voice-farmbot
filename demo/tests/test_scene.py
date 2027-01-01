@@ -5,7 +5,9 @@
 
 from __future__ import annotations
 
+import json
 import math
+import re
 import sys
 
 import yaml
@@ -14,8 +16,10 @@ from _harness import GH1_CONFIG, GH1_MAP, run_tests
 
 import mujoco  # noqa: E402
 
+from growmate_demo.garden import Garden  # noqa: E402
 from growmate_demo.scene import (  # noqa: E402
-    PROBE_OFFSET_MM, SOIL_Z_MM, STAND_IN_GROUP, build_scene, plant_looks)
+    PARTS, PROBE_OFFSET_MM, SOIL_Z_MM, STAND_IN_GROUP, build_scene, garden_scene, plant_looks)
+from growmate_demo.world_native import NativeWorld  # noqa: E402
 
 XML, GARDEN = build_scene(GH1_MAP, GH1_CONFIG)
 MODEL = mujoco.MjModel.from_xml_string(XML)
@@ -131,6 +135,76 @@ def test_stand_ins_are_as_tall_as_the_plants_the_page_draws():
             assert MODEL.geom(f"{part}_{index}").group[0] == STAND_IN_GROUP
         low, high = heights(f"plant_{index}")
         assert abs(low - soil) < 0.001 and abs(high - soil - looks[index]["height"]) < 0.001, index
+
+
+# ---------- A visitor's own bed ------------------------------------------------
+
+PARTS_JSON = json.loads(PARTS.read_text(encoding="utf-8"))["bodies"]
+
+
+def bed(length, width):
+    """The config and scene of an empty bed this big, m."""
+    config = Garden(length=length, width=width).fit(CONFIG)
+    return config, garden_scene(config, PARTS_JSON)
+
+
+def test_a_full_size_bed_is_the_maynooth_one():
+    config, xml = bed(6, 3)
+    assert config["tools"] == CONFIG["tools"] and config["garden"] == CONFIG["garden"]
+    assert config["safety"]["workspace_bounds"] == CONFIG["safety"]["workspace_bounds"]
+    plants = [line for line in XML.splitlines() if re.search(r'<geom .*name="(plant|soil)_\d', line)]
+    assert len(plants) == 112
+    assert [line for line in XML.splitlines() if line not in plants] == xml.splitlines()
+
+
+def test_fitting_a_bed_leaves_the_shared_config_alone():
+    before = json.dumps(CONFIG, default=str)
+    bed(3, 1.5)
+    assert json.dumps(CONFIG, default=str) == before
+
+
+def test_every_size_reaches_its_corners_and_tools():
+    for length, width in ((3, 1.5), (3, 3), (6, 1.5), (4.5, 2)):
+        config, xml = bed(length, width)
+        reach, world = config["robot"]["workspace"], NativeWorld(xml)
+        for x, y in ((reach["x_max"], 0), (reach["x_max"], reach["y_max"]), (0, reach["y_max"])):
+            world.set_target(x, y, 0)
+            world.step(4)
+            assert near(world.body_position("utm"), (x, y, 0)), (length, width, x, y, world.body_position("utm"))
+        for name, tool in config["tools"].items():
+            at = world.body_position(name)
+            assert near(at, (tool["x"], tool["y"], tool["z"])), (length, width, name, at)
+            assert 100 <= tool["y"] <= reach["y_max"] - 100, (length, width, name, tool)
+        bounds = config["safety"]["workspace_bounds"]
+        assert (bounds["x"], bounds["y"]) == ([0, reach["x_max"]], [0, reach["y_max"]])
+        for place in config["garden"]["locations"]:
+            assert 0 <= place["position"]["y"] <= reach["y_max"], (length, width, place)
+
+
+def test_the_frame_stands_on_every_size_of_bed():
+    """The gantry's legs stay over the two long walls, and the tracks end at the last one."""
+    for length, width in ((6, 3), (3, 1.5), (4.5, 2)):
+        model = mujoco.MjModel.from_xml_string(bed(length, width)[1])
+        data = mujoco.MjData(model)
+        mujoco.mj_forward(model, data)
+
+        def reach_of(body, axis):
+            points = []
+            for g in range(model.ngeom):
+                if model.geom_type[g] != mujoco.mjtGeom.mjGEOM_MESH:
+                    continue
+                mesh = model.geom_dataid[g]
+                if not model.mesh(mesh).name.startswith(body):
+                    continue
+                start, count = model.mesh_vertadr[mesh], model.mesh_vertnum[mesh]
+                turned = model.mesh_vert[start:start + count] @ data.geom_xmat[g].reshape(3, 3).T
+                points += list(turned[:, axis] + data.geom_xpos[g][axis])
+            return min(points), max(points)
+
+        for body in ("gantry", "track"):
+            far = reach_of(body, 1)[1]
+            assert abs(far - (2.84 - (3 - width))) < 0.12, (length, width, body, far)
+        assert abs(reach_of("track", 0)[1] - (length - 0.15)) < 0.005, (length, width, reach_of("track", 0))
 
 
 if __name__ == "__main__":
