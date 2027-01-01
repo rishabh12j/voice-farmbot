@@ -238,8 +238,7 @@ The robot refuses "clear the weeds" until the greenhouse's config says how low t
 weeder has to go. Nobody has measured this yet on gh1 or gh2. With the intent server
 up, the gantry homed and a hand near the e-stop:
 
-1. Restart the app (B6). Say "pick up the weeder", check by eye that it is seated,
-   then say "go home".
+1. Say "pick up the weeder" and check by eye that it is seated. Then say "go home".
 2. Run `python3 tools/calibrate_tools.py --weeder-depth`.
 3. From here on, move the robot only with the app's jog buttons. Over bare soil, jog
    the weeder down in small steps until the tip just touches. Press Enter in the
@@ -250,11 +249,12 @@ up, the gantry homed and a hand near the e-stop:
 5. Try it on one weed, standing by. The robot says where the weeder went. It can't
    see whether the weed came out, so look, or ask it to scan again.
 
-**The jog buttons don't know where a voice command left the robot.** They count from
-the last place *they* moved it to, or from home after the app restarts, and every jog
-sends all three axes. That is why step 1 ends at home. It also means that after a Stop
-with a tool in the soil, even "up" could drag the tool across the bed. Reset, then say
-"go home" instead: that lifts the head straight up first.
+**A jog starts from where the robot says it is.** The app reads that from the intent
+server, which hears it from the firmware (R82 on `/uart_receive`), so it is right after
+a voice command too. After a Stop with a tool in the soil, reset and press "up": it goes
+straight up. If the robot hasn't reported a position since the server started, a jog is
+refused; send it home first. This has been tested in simulation, not yet on a robot, so
+make the first jog a small one.
 
 The same applies to the soil probe: until `soil.probe_z` is set (gh1's thresholds were
 calibrated at -435), soil readings are taken at the top of travel, in the air.

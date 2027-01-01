@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import threading
 from dataclasses import dataclass, field
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 
 @dataclass
@@ -56,6 +56,9 @@ class ROS2Publisher:
         self._publisher = None
         self._rclpy = None
         self._String = None
+        self._reported: Dict[str, float] = {}   # axis -> mm, from the robot's R82 reports
+        self._listening = False
+        self._listener: Optional[threading.Thread] = None
         self.command_log: List[CommandRecord] = []
 
         if ros2_enabled:
@@ -84,8 +87,37 @@ class ROS2Publisher:
             self._String = String
             self._node = rclpy.create_node('growmate_voice_controller')
             self._publisher = self._node.create_publisher(String, self.topic, 10)
+            self._node.create_subscription(String, "uart_receive", self._on_uart, 10)
+            self._listening = True
+            self._listener = threading.Thread(target=self._listen, name="growmate_voice_listen", daemon=True)
+            self._listener.start()
             self.ros2_enabled = True
             print(f"[growmate_voice] Connected to ROS2; publishing to '{self.topic}'")
+
+    # -------------------------------------------------------------- position
+    def _listen(self) -> None:
+        while self._listening and self._rclpy.ok() and self._node is not None:
+            try:
+                self._rclpy.spin_once(self._node, timeout_sec=0.1)
+            except Exception:
+                break       # the node was torn down
+
+    def _on_uart(self, msg) -> None:
+        """Keep the latest ``R82 X.. Y.. Z..``. A report may leave axes out."""
+        code, *values = msg.data.split() or [""]
+        if code != "R82":
+            return
+        for value in values:
+            try:
+                if value[0] in "XYZ":
+                    self._reported[value[0].lower()] = float(value[1:])
+            except ValueError:
+                continue
+
+    def position(self) -> Optional[Dict[str, float]]:
+        """Where the robot last said it was (mm), or None until it has said all three."""
+        at = dict(self._reported)
+        return at if len(at) == 3 else None
 
     # --------------------------------------------------------------- execute
     def execute(self, commands: List[str]) -> List[CommandRecord]:
@@ -160,6 +192,10 @@ class ROS2Publisher:
     # --------------------------------------------------------------- cleanup
     def shutdown(self) -> None:
         """Destroy the ROS2 node. Safe to call multiple times."""
+        self._listening = False
+        if self._listener is not None:
+            self._listener.join(timeout=1.0)
+            self._listener = None
         if self._node is not None:
             try:
                 self._node.destroy_node()

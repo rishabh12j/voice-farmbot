@@ -78,6 +78,7 @@ class AppState:
     ros2_enabled: bool = True
     ready: bool = False
     init_lock: threading.Lock = field(default_factory=threading.Lock)
+    # Where the robot last said it was (mm), or where a simulated one would be.
     pos_x: float = 0.0
     pos_y: float = 0.0
     pos_z: float = 0.0
@@ -244,6 +245,39 @@ def _position_payload(last_cmd: str = "") -> Dict[str, Any]:
     return {**_position_dict(), "last_cmd": last_cmd}
 
 
+def _heard_position(at: Optional[Dict[str, Any]]) -> Optional[Dict[str, float]]:
+    """Keep the robot's own report of where it is. None if it isn't a full one."""
+    if not at or any(not isinstance(at.get(axis), (int, float)) for axis in "xyz"):
+        return None
+    _STATE.pos_x, _STATE.pos_y, _STATE.pos_z = (float(at[axis]) for axis in "xyz")
+    return {"x": _STATE.pos_x, "y": _STATE.pos_y, "z": _STATE.pos_z}
+
+
+def _robot_has_ros() -> bool:
+    return _STATE.robot is not None and _STATE.robot.ros2_enabled
+
+
+def _jog_target(at: Dict[str, float], axis: str, direction: int, step: float) -> Dict[str, float]:
+    """One step along ``axis`` from ``at``. Every jog sends all three axes, so
+    the other two have to be where the robot really is, or it drives off
+    sideways. A reading a hair outside the bed is pulled back in."""
+    moved = {**at, axis: at[axis] + direction * step}
+    return {a: _clamp(moved[a], *_BOUNDS[a]) for a in "xyz"}
+
+
+# Said when the robot hasn't reported a position: a jog from a guess could
+# drag a lowered tool across the bed.
+_WHERE_AM_I_TTS = "I don't know where the robot is yet. Send it home first, then try again."
+
+
+def _position_unknown_payload(action: str, source: str) -> Dict[str, Any]:
+    _record(source, action, [], "error", "no position reported yet; nothing sent")
+    payload = _position_payload(last_cmd=_WHERE_AM_I_TTS)
+    payload["tts_text"] = _WHERE_AM_I_TTS
+    payload["error"] = True
+    return payload
+
+
 # --------------------------------------------------------------------------- robot actions
 def _record(
     source: str,
@@ -276,15 +310,16 @@ _FRIENDLY_DIRECTIONS = {
 
 
 def _do_jog(axis: str, direction: int, step: float, source: str = "button") -> Dict[str, Any]:
-    lo, hi = _BOUNDS[axis]
-    if axis == "x":
-        _STATE.pos_x = _clamp(_STATE.pos_x + direction * step, lo, hi)
-    elif axis == "y":
-        _STATE.pos_y = _clamp(_STATE.pos_y + direction * step, lo, hi)
-    elif axis == "z":
-        _STATE.pos_z = _clamp(_STATE.pos_z + direction * step, lo, hi)
+    at: Optional[Dict[str, float]] = {"x": _STATE.pos_x, "y": _STATE.pos_y, "z": _STATE.pos_z}
+    if _robot_has_ros():
+        at = _heard_position(_STATE.robot.position())
+        if at is None:
+            return _position_unknown_payload(f"{axis}_{'plus' if direction > 0 else 'minus'}", source)
+    to = _jog_target(at, axis, direction, step)
+    if not _robot_has_ros():
+        _heard_position(to)     # nobody else will say where a simulated robot is
 
-    cmd = f"M {int(_STATE.pos_x)} {int(_STATE.pos_y)} {int(_STATE.pos_z)}"
+    cmd = f"M {int(to['x'])} {int(to['y'])} {int(to['z'])}"
     records = _STATE.robot.execute([cmd])
     direction_word = _FRIENDLY_DIRECTIONS.get((axis, +1 if direction > 0 else -1), "")
     if axis == "z":
@@ -323,8 +358,8 @@ def _do_reset(source: str = "button") -> Dict[str, Any]:
 
 def _do_home(source: str = "button") -> Dict[str, Any]:
     records = _STATE.robot.execute(["H_0"])
-    _STATE.pos_x = _STATE.pos_y = 0.0
-    _STATE.pos_z = 0.0
+    if not _robot_has_ros():
+        _STATE.pos_x = _STATE.pos_y = _STATE.pos_z = 0.0
     friendly = "Heading home."
     _record(source, "home", ["H_0"], records[0].status, f"H_0 [{records[0].status}]")
     payload = _position_payload(last_cmd=friendly)
@@ -407,15 +442,19 @@ def _dispatch_via_pi(action: str, source: str,
             payload["tts_text"] = friendly
             return payload
 
-        # Jog: compute absolute target on Windows (where position state lives),
-        # then send explicit coords to Pi so it doesn't need to track position.
+        # Jog: one step from where the robot says it is. The Pi hears that
+        # from the firmware (R82) and passes it on in /status.
         if action in {"x_plus", "x_minus", "y_plus", "y_minus", "z_plus", "z_minus"}:
             axis, sign = action.split("_")
             direction = +1 if sign == "plus" else -1
             step = float(step_mm) if step_mm is not None else _VOICE_STEP_MM
-            new_x = _clamp(_STATE.pos_x + (step * direction if axis == "x" else 0), *_BOUNDS["x"])
-            new_y = _clamp(_STATE.pos_y + (step * direction if axis == "y" else 0), *_BOUNDS["y"])
-            new_z = _clamp(_STATE.pos_z + (step * direction if axis == "z" else 0), *_BOUNDS["z"])
+            status_now = _pi_get("/status")
+            if status_now is None:
+                return _pi_unreachable_payload(action, source, "no answer from /status")
+            at = _heard_position(status_now.get("position"))
+            if at is None:
+                return _position_unknown_payload(action, source)
+            to = _jog_target(at, axis, direction, step)
             direction_word = _FRIENDLY_DIRECTIONS.get((axis, +1 if direction > 0 else -1), "")
             if axis == "z":
                 friendly = f"{'Lifted' if direction > 0 else 'Lowered'} the arm by {int(step)} mm."
@@ -423,7 +462,7 @@ def _dispatch_via_pi(action: str, source: str,
                 friendly = f"Moved {direction_word} {int(step)} mm."
             intent = PiIntent(
                 action="move",
-                params={"x": new_x, "y": new_y, "z": new_z},
+                params=to,
                 response=friendly,
             )
             reply = pi_post_intent(_STATE.pi_url, [intent],
@@ -431,13 +470,10 @@ def _dispatch_via_pi(action: str, source: str,
                                    client_id="growmate_voice.app",
                                    wait_for_completion=False)
             status = "sent" if reply.status == "success" else reply.status
-            cmds = reply.commands_published or [f"M {new_x:.0f} {new_y:.0f} {new_z:.0f}"]
-            # Honest position: only commit the local position once the Pi
-            # CONFIRMED the jog (verify gate + position check). The old code
-            # committed before posting — the map marker walked away from
-            # reality whenever a jog failed.
-            if reply.status in ("success", "running"):
-                _STATE.pos_x, _STATE.pos_y, _STATE.pos_z = new_x, new_y, new_z
+            cmds = reply.commands_published or [f"M {to['x']:.0f} {to['y']:.0f} {to['z']:.0f}"]
+            # Honest position: show where the robot says it is now, never where
+            # it was told to go.
+            _heard_position((_pi_get("/status") or {}).get("position"))
             detail = f"{cmds[0]} [pi:{status}]"
             spoken = friendly
             if reply.status not in ("success", "running"):
@@ -449,6 +485,7 @@ def _dispatch_via_pi(action: str, source: str,
             _record(source, action, cmds, status, detail)
             payload = _position_payload(last_cmd=spoken)
             payload["tts_text"] = spoken
+            payload["error"] = reply.status not in ("success", "running")
             return payload
 
         intent = app_action_to_intent(action)
@@ -593,6 +630,8 @@ def index() -> str:
 
 @app.get("/api/status")
 def api_status() -> Dict[str, Any]:
+    if _STATE.pi_url is None and _robot_has_ros():
+        _heard_position(_STATE.robot.position())
     return {
         "ready": _STATE.ready,
         # Top-level x/y/z for the new UI's status poll
@@ -724,6 +763,7 @@ def api_pi_status() -> Dict[str, Any]:
                 "error": "Pi not configured or unreachable"}
     # Cache the gate state so the memory features (honest-or-blank) can read it.
     _STATE.pi_verify_enabled = bool(body.get("verify_enabled"))
+    _heard_position(body.get("position"))
     return body
 
 
@@ -986,7 +1026,7 @@ def api_jog(body: Dict[str, Any]) -> Dict[str, Any]:
     step = float(body.get("step", _VOICE_STEP_MM))
     action_name = f"{axis}_{'plus' if sign > 0 else 'minus'}"
     payload = _execute_action(action_name, source="button", step_mm=step)
-    return {**payload, "x": _STATE.pos_x, "y": _STATE.pos_y, "z": _STATE.pos_z, "ok": True}
+    return {**payload, "x": _STATE.pos_x, "y": _STATE.pos_y, "z": _STATE.pos_z, "ok": not payload.get("error")}
 
 
 # Map new UI action names to the existing _execute_action vocabulary.
@@ -5114,10 +5154,11 @@ button:focus-visible, a:focus-visible, [tabindex]:focus-visible{
         'x+': 'right', 'x-': 'left', 'y+': 'forward', 'y-': 'backward',
         'z+': 'up', 'z-': 'down',
       })[dir] || dir;
-      state.lastAction = `Jogged ${human} ${step} mm`;
-      state.lastResponse = `Moved ${human} ${step} mm.`;
+      const went = res?.ok !== false;
+      state.lastAction = went ? `Jogged ${human} ${step} mm` : 'The robot was not moved';
+      state.lastResponse = res?.tts_text || `Moved ${human} ${step} mm.`;
       renderState();
-      pushHistory({ said: `Jog ${human} ${step} mm`, did: state.lastAction, success: true });
+      pushHistory({ said: `Jog ${human} ${step} mm`, did: state.lastAction, success: went });
     });
   });
 
