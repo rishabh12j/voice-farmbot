@@ -115,6 +115,18 @@ test("a photo of a plant appears in the conversation", async ({ page }) => {
   await expect(page.locator(".work")).toContainText("Take the photo");
 });
 
+test("on a phone the whole photo fits above the buttons", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 664 });
+  await stubAI(page, { "Take a photo of the tomatoes": job("photo", "tomatoes", "Smile!") });
+  await open(page);
+  await button(page, "4×").click();
+  await say(page, "Take a photo of the tomatoes");
+  await success(page);
+  await expect(page.locator(".talk p").last()).toHaveText("Here's a photo from above the tomato.");
+  await expect(page.locator(".talk img")).toBeInViewport({ ratio: 0.98 });
+  await expect(page.locator(".talk p").last()).toBeInViewport({ ratio: 0.98 });
+});
+
 test("the whole bed's picture doesn't have the robot in it, and the view comes back", async ({ page }) => {
   await stubAI(page, { "Show me the whole bed": job("panorama", null, "One moment.") });
   await openMine(page);
@@ -156,6 +168,23 @@ test("the weeds can be cleared on day 1", async ({ page }) => {
   await say(page, "Clear the weeds");
   await success(page);
   expect(Object.keys((await mine(page)).weeds)).toEqual([]);
+});
+
+test("Stop on the way to My garden cancels what was asked", async ({ page }) => {
+  await stubAI(page, { "Sow a basil": job("sow_seeds", "a basil", "Sowing.") });
+  await page.route("**/gen/parts.json", async (route) => {
+    await new Promise((later) => setTimeout(later, 1500));
+    await route.continue();
+  });
+  await open(page);
+  await say(page, "Sow a basil");
+  await button(page, "Yes").click();
+  await button(page, "Stop").click();
+  await expect(page.locator("body")).toHaveAttribute("data-place", "mine", { timeout: 30_000 });
+  await page.waitForTimeout(1500);
+  const now = await state(page);
+  expect([now.running, now.steps.length]).toEqual([false, 0]);
+  await expect(page.locator(".talk p").last()).toContainText("I stopped");
 });
 
 for (const how of ["the button", "saying yes"])

@@ -31,7 +31,8 @@ PORT = 4175
 MODEL = "gemma3:4b"
 OLLAMA = "http://localhost:11434/api/chat"
 WINDOW = 8192       # tokens. Ollama's usual 4096 is too small for the prompt: it would drop half of it
-HINT = "Commands for a garden robot: basil, lettuce, marigold, pepper, scallion, spearmint, tomato."
+HINT = ("Commands for a garden robot: sow three basil, water the tomatoes, clear the weeds. "
+        "Plants: basil, lettuce, marigold, pepper, scallion, spearmint, tomato.")
 MAX_BODY = 1024 * 1024
 
 

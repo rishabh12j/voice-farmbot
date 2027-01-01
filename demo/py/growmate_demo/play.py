@@ -18,7 +18,7 @@ from growmate_demo.garden import KINDS, MOST_PLANTS, SETTINGS, Garden, GardenErr
 from growmate_demo.season import DRY_BELOW, WEED_CLEAR_MM, Season, droop
 from growmate_demo.session import DemoSession, _say
 from growmate_pi import intent_server
-from growmate_pi.bt.builder import MOST_SEEDS, sow_requests
+from growmate_pi.bt.builder import MOST_SEEDS, MOST_SEEDS_IN_ALL, sow_requests
 
 _NEW_SOIL = 0.5         # moisture around something just planted
 _MOST_UNDO = 50
@@ -84,7 +84,7 @@ class GardenSession(DemoSession):
         room = MOST_PLANTS - len(self.plot.plants)
         sowing = sum(min(count, MOST_SEEDS) for i in items if i["action"] == "sow_seeds"
                      for count, _ in sow_requests(str(i.get("target") or "")))
-        if sowing > room:
+        if min(sowing, MOST_SEEDS_IN_ALL) > room:
             return _say(f"There's only room for {room} more plant{'s' if room > 1 else ''} in this garden."
                         if room > 0 else f"The bed is full. It holds {MOST_PLANTS} plants.")
         weeds = self.season.weeds

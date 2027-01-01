@@ -71,10 +71,15 @@ _CARE = re.compile("|".join((
     r"what (?:should|can) i do(?: next)?",
 )))
 # Asking how or when to do something isn't asking for it to be done.
-_HOW_TO = re.compile(r"(?:how (?:do|can|should|would|does|often|deep|far|long|many|much (?:water |\w+ )?(?:do|does|should))\b"
-                     r"|why\b|when (?:should|can|do|does|is|are)\b|should (?:i|we)\b|is it\b|tell me about\b"
+_HOW_TO = re.compile(r"(?:how (?:do|can|should|would|does|often|deep|far|long|many|much (?:\w+ )?(?:do|does|should))\b"
+                     r"|why\b|when (?:should|can|do|does|is|are|will)\b|tell me about\b)")
+# Nor are these, but the soil probe may know the answer: "does the basil need water?"
+_ASKING = re.compile(r"(?:(?:should|do|can|could|may|will|must) (?:i|we|my|the)\b|does\b|is it\b|will\b"
                      r"|what (?:should|can|do|does|grows|causes|is|s|are)\b)")
-_WEEDS = re.compile(r"weed|nettle|dandelion|thistle|\bdocks?\b", re.I)
+_CHECKS = {"check_sensor", "check_moisture"}
+_PESTS = re.compile(r"\b(?:\w*fly|\w*flies|aphids?|slugs?|snails?|caterpillars?|pests?|bugs?|insects?|mites?|ants?"
+                    r"|mildew|blight|mou?ld|fungus|spots?)\b", re.I)
+_LONGEST_SWEEP_S = 4 * 3600.0       # a whole big bed at the real robot's speed
 _CHATTER = re.compile(r"^(?:(?:hey|hi|hello|ok|okay|so|robot|growmate|please) )+"
                       r"|(?: (?:please|today|now|right now|this morning|at the moment|robot|growmate))+$")
 _SAME_FOR_MANY = {"basil", "spearmint"}     # "2 basil", not "2 basils"
@@ -109,6 +114,7 @@ class DemoSession:
         self._result: Optional[dict] = None
         self._count = 0
         self._started_at = 0.0
+        self._limit_s = executor.DEFAULT_TIMEOUT_S
         self._owed = 0.0
         self._steps = 0
 
@@ -116,14 +122,16 @@ class DemoSession:
 
     def hear(self, text: str) -> dict:
         """Look for a stop word before any AI is asked, as the app does."""
-        words = text.lower()
-        if any(w in words for w in _STOP_WORDS):
+        words, said = text.lower(), _plainly(text)
+        # "How do I stop slugs?" mustn't halt a robot that is standing still.
+        idle = self._root is None and self.robot.idle
+        if any(w in words for w in _STOP_WORDS) and not (idle and (_HOW_TO.match(said) or _ASKING.match(said))):
             self.stop()
             return {"kind": "stopped", "say": "Emergency stop, robot halted."}
         if "reset" in words and self._task.estop_requested():
             self.reset()
             return {"kind": "reset", "say": "Ready again."}
-        if _CARE.fullmatch(_CHATTER.sub("", " ".join(_words(text)))):
+        if _CARE.fullmatch(said):
             return _say(self.care_report())
         return {"kind": "needs_ai"}
 
@@ -134,7 +142,8 @@ class DemoSession:
         for i in items:
             if i["action"] != "general_question":
                 continue
-            if len(items) == 1:     # their own words; what the AI noted may have lost something
+            if all(j["action"] == "general_question" for j in items):
+                # Their own words: what the AI noted may have lost something.
                 asks = i.get("question") or text.rstrip().endswith("?") or _ASKS.match(text.strip())
                 return text.strip() if asks else None
             if isinstance(i.get("question"), str) and i["question"].strip():
@@ -155,8 +164,11 @@ class DemoSession:
                        "target": i["target"] if isinstance(i.get("target"), str) else None}
                       for i in items]
         if self.question(text, model_text):
-            asked = next(i for i in items if i["action"] == "general_question" and (i.get("question") or len(items) == 1))
+            questions = [i for i in items if i["action"] == "general_question"]
+            asked = next((i for i in questions if i.get("question")), questions[0])
             asked["response"] = _as_speech(answer) or _NO_ANSWER
+            if len(questions) == len(items):
+                items = [asked]     # one answer to all of it
         return {**self._act(text, items, confirmed), "understood": understood}
 
     def _act(self, text: str, items: List[dict], confirmed: bool) -> dict:
@@ -201,10 +213,12 @@ class DemoSession:
         On the robot these belong to other programs, which don't tell the brain
         when they end. So there it can only say that it asked.
         """
+        self._limit_s = executor.DEFAULT_TIMEOUT_S
         tell = {"P_9": self._dry_ones, "I_1": self._about_the_photo, "I_2": self._about_the_photo}
         for node in list(root.iterate()):
             if isinstance(node, PublishCmd) and node._command in tell:
-                node._verify, node._timeout_s = True, executor.DEFAULT_TIMEOUT_S
+                node._verify, node._timeout_s = True, _LONGEST_SWEEP_S
+                self._limit_s = _LONGEST_SWEEP_S
                 after = node.parent.children[node.parent.children.index(node) + 1:]
                 reply = next(n for n in after if isinstance(n, Respond))
                 node.parent.replace_child(reply, _Tell(tell[node._command]))
@@ -219,10 +233,11 @@ class DemoSession:
         else:
             items = [parsed] if "action" in parsed else None
 
-        if items and len(items) == 1 and _HOW_TO.match(_CHATTER.sub("", " ".join(_words(text)))):
+        actions, said = {str(i.get("action")) for i in items or []}, _plainly(text)
+        if items and actions != {"general_question"} and (
+                _HOW_TO.match(said) or (_ASKING.match(said) and not actions <= _CHECKS and not _TO_SEE & set(_words(text)))
+                or (actions <= {"scan_weeds", "clear_weeds"} and _PESTS.search(text))):
             items = [{"action": "general_question", "question": text.strip(), "response": ""}]
-        if items and all(i.get("action") in ("scan_weeds", "clear_weeds") for i in items) and not _WEEDS.search(text):
-            items = [{"action": "general_question", "question": text.strip(), "response": ""}]     # pests, usually
         for i in items or []:
             if not isinstance(i.get("action"), str) or i["action"] not in AICore.ACTIONS:
                 i["action"] = "general_question"
@@ -316,7 +331,7 @@ class DemoSession:
         self._root.tick_once()
         if self._root.status != py_trees.common.Status.RUNNING:
             self._finish(partial=False)
-        elif self.clock.now - self._started_at >= executor.DEFAULT_TIMEOUT_S:
+        elif self.clock.now - self._started_at >= self._limit_s:
             self._root.stop(py_trees.common.Status.INVALID)
             self._finish(partial=True)
 
@@ -450,6 +465,11 @@ def _many(name: str) -> str:
 
 def _listed(things: List[str]) -> str:
     return " and ".join(filter(None, [", ".join(things[:-1]), things[-1] if things else ""]))
+
+
+def _plainly(text: str) -> str:
+    """Small letters and no "hey GrowMate" or "please"."""
+    return _CHATTER.sub("", " ".join(_words(text)))
 
 
 def _words(text: str) -> List[str]:

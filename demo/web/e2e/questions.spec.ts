@@ -68,4 +68,11 @@ test("stopping while it thinks drops the answer", async ({ page }) => {
   await page.getByRole("button", { name: "Stop", exact: true }).click();
   await page.waitForTimeout(2000);
   await expect(page.getByRole("log")).not.toContainText("Too late.");
+
+  await page.getByRole("button", { name: "Reset" }).click();
+  await page.unroute("**/api/answer");
+  const asked = await stubHelper(page, ["Little and often."]);
+  await say(page, BASIL);
+  await expect(last(page)).toHaveText("Little and often.");
+  expect(asked[0].before).toBeUndefined(); // they never saw the other answer
 });

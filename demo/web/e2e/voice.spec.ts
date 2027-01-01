@@ -75,6 +75,15 @@ test.describe("with a microphone", () => {
     await watchMic(page);
   });
 
+  test("'sow' heard as 'so' still sows", async ({ page }) => {
+    await hears(page, "So three basil.", "So my basil is fine.");
+    await open(page);
+    for (const heard of ["Sow three basil.", "So my basil is fine."]) {
+      await talk(page);
+      await expect(log(page)).toContainText(heard);
+    }
+  });
+
   test("the first tap says where your voice goes, before the microphone opens", async ({ page }) => {
     await open(page);
     await button(page, "Speak").click();

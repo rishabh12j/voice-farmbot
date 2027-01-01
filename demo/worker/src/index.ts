@@ -2,7 +2,7 @@
  * The demo's only server code: speech to text, and two fixed prompts: one picks
  * a job, the other answers a gardening question. The visitor's browser does everything else.
  *
- * The page sends only what the visitor said. The prompt, model and limits are
+ * The page sends only what the visitor said. The prompts, model and limits are
  * set here, so this can't be used as a general-purpose AI. Nothing a visitor
  * says is stored or logged.
  */
@@ -53,7 +53,9 @@ async function classify(request: Request, env: Env): Promise<Response> {
 }
 
 /** A gardening question, and the one before it so "and in winter?" makes sense.
- * The page only ever shows the answer. */
+ * The page only ever shows the answer. Both parts of the one before come from
+ * the caller, so a stranger could put words in the helper's mouth; the short
+ * answers and the request limit keep that from being worth much. */
 async function answer(request: Request, env: Env): Promise<Response> {
   const body = await readBody(request, MAX_TEXT_BODY);
   const asked = body && parse(body);
@@ -89,7 +91,7 @@ async function transcribe(request: Request, env: Env): Promise<Response> {
       audio: Buffer.from(body).toString("base64"),
       language: "en",
       vad_filter: true, // Whisper makes words up when it hears silence
-      initial_prompt: "Commands for a garden robot: basil, lettuce, marigold, pepper, scallion, spearmint, tomato.",
+      initial_prompt: "Commands for a garden robot: sow three basil, water the tomatoes, clear the weeds. Plants: basil, lettuce, marigold, pepper, scallion, spearmint, tomato.",
     } as any);
     if (typeof reply?.text !== "string") throw new Error("empty reply");
     return { text: reply.text.trim() };

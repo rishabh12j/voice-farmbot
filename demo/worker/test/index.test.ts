@@ -127,6 +127,7 @@ test("transcribe returns trimmed text", async () => {
   assert.equal(calls[0].model, "@cf/openai/whisper-large-v3-turbo");
   assert.deepEqual(Buffer.from(calls[0].input.audio, "base64"), Buffer.alloc(1000, 7));
   assert.equal(calls[0].input.language, "en");
+  assert.match(calls[0].input.initial_prompt, /: sow three basil/, "or it hears 'so three basil'");
 });
 
 test("audio survives encoding whatever its size", async () => {

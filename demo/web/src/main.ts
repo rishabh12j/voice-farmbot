@@ -22,6 +22,8 @@ const MAX_ANSWER_CHARS = 900;
 // The whole of what was said has to mean yes: "yes, but only the dry ones" is a new request.
 const YES = /^(yes|yeah|yep|yup|sure|ok|okay|go ahead|do it|please do)([\s,.!]+(yes|please|sure|thanks|thank you|go ahead|do it|water (them|it)( all)?))*[\s.!]*$/i;
 const NO = /^(no|nope|cancel|never ?mind|don'?t)\b/i;
+/** "So three basil." A number of something, and nothing more, was "sow". */
+const SO = /^so,? (?=(?:an?|some|one|two|three|four|five|six|\d+) [a-z]+(?: [a-z]+)?[.!]?$)/i;
 /** Speech to text picks its own capitals and punctuation. */
 const plain = (text: string) => text.toLowerCase().replace(/[^a-z ]/g, "");
 
@@ -42,6 +44,7 @@ let pace = "demo";
 /** What the visitor said and the AI's reply; `recordedFrom` is the model, if the reply is a recorded one. */
 type Asked = { text: string; reply: string; answer?: string; recordedFrom?: string; inMine?: boolean }; // inMine: it has to happen in My garden
 let pending: Asked | null = null;
+let stops = 0; // how often Stop was pressed
 let turn = 0; // goes up when a question to the AI is asked, or no longer matters
 let thinking = false;
 let answering = false; // it was a question, so the helper is thinking too
@@ -109,6 +112,7 @@ async function ask(text: string) {
     refresh();
     try {
       answer = await askHelper(question, before);
+      if (mine !== turn) return; // they never see this one
       before = answer.trim() ? { question, answer: answer.slice(0, MAX_ANSWER_CHARS) } : undefined;
     } catch (err) {
       console.warn(err);
@@ -144,8 +148,10 @@ function confirm(yes: boolean) {
 
 /** Go to My garden and do there what was asked here. */
 async function takeAlong(asked: Asked) {
+  const before = stops;
   await enter("mine");
   if (place !== "mine" || !brain) return; // it didn't load, and that has been said
+  if (stops !== before) return reply("I stopped, so I haven't done that. Ask again if you still want it.");
   ui.addLine("you", asked.text);
   show(brain.run(asked.text, asked.reply, false, asked.answer), asked);
   refresh();
@@ -158,6 +164,7 @@ function dropQuestion() {
 
 function stop() {
   if (!brain) return;
+  stops++;
   turn++;
   thinking = answering = false;
   cancelTalk();
@@ -205,7 +212,7 @@ async function listen() {
   try {
     const clip = await record(mine.done.signal, mine.cancel.signal, () => reach("listening"));
     reach("reading");
-    text = await transcribe(clip);
+    text = (await transcribe(clip)).replace(SO, "Sow ");
     if (!text) problem = "I didn't catch that. Please try again.";
   } catch (err) {
     if (!mine.cancel.signal.aborted) console.warn(err);

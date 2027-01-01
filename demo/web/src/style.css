@@ -265,6 +265,7 @@ svg { width: 1.5rem; height: 1.5rem; fill: none; stroke: currentColor; stroke-wi
   .plant-card { top: 3.4rem; right: 0.5rem; width: 13.5rem; padding: 0.6rem 0.8rem 0.7rem; }
   .plant-card .growing { font-size: 0.95rem; }
   .busy .talk { max-height: 6.2rem; }
+  .talk img { max-height: 24dvh; object-fit: cover; }
   .busy .panel > .work { min-height: 8rem; }
   .controls { padding-block: 0.6rem calc(0.7rem + env(safe-area-inset-bottom)); gap: 0.45rem; }
 }

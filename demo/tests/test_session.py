@@ -340,12 +340,60 @@ def test_asking_how_to_do_something_never_starts_it():
     assert r.motion() == []
 
 
+def test_a_question_about_two_plants_starts_nothing_either():
+    r = Rig()
+    two = both(("water", "basil"), ("water", "tomatoes"))
+    for text in ("How do I water the basil and the tomatoes?", "Should I water the basil and the tomatoes?",
+                 "Do I need to water the basil and the tomatoes?", "Can I water the basil and the tomatoes at night?"):
+        assert r.s.question(text, two) == text
+        assert r.s.run(text, two, False, "In the morning.")["say"] == "In the morning.", text
+    for text, said in (("Do I need to water the basil?", ("water", "basil")), ("Does the basil need watering?", ("water", "basil")),
+                       ("Can I sow tomatoes next to basil?", ("sow_seeds", "tomatoes"))):
+        assert r.s.question(text, reply(*said)) == text
+    for text, said in (("What is the soil like by the basil?", ("check_sensor", "basil")), ("Does the basil need watering?", ("check_sensor", "basil")),
+                       ("Should I water the basil?", ("check_sensor", "basil"))):
+        assert r.s.question(text, reply(*said)) is None, f"{text}: the probe can tell"
+    assert r.s.question("Can you water the basil and the tomatoes?", two) is None
+    assert r.motion() == []
+
+
+def test_two_questions_get_one_whole_answer():
+    r = Rig()
+    text = "How deep do I sow peppers, and when do I plant garlic?"
+    two = json.dumps({"intents": [{"action": "general_question", "question": q, "response": "Let me look that up."} for q in ("a?", "b?")]})
+    assert r.s.question(text, two) == text
+    assert r.s.run(text, two, False, "Shallow, and in autumn.")["say"] == "Shallow, and in autumn."
+
+
+def test_stop_words_in_a_question_only_stop_a_working_robot():
+    r = Rig()
+    for text in ("How do I stop slugs eating my lettuce?", "Will my tomatoes freeze tonight?", "When should I stop watering?"):
+        assert r.s.hear(text)["kind"] == "needs_ai", text
+    for text in ("stop", "Please stop!", "Can you stop?", "Stop, how do I turn it off?"):
+        assert r.s.hear(text)["kind"] == "stopped", text
+        r.s.reset()
+    r.run("water", "marigolds", confirmed=True)
+    r.s.advance(3)
+    assert r.s.hear("How do I stop this thing?")["kind"] == "stopped" and r.s.robot.estopped
+
+
+def test_a_long_soil_check_is_not_cut_short():
+    r = Rig()
+    r.s.set_pace("real")
+    started = r.run("check_moisture")
+    for _ in range(2400):
+        r.s.advance(1.0)
+    assert r.s.state()["running"], r.s.state()["result"]
+    r.s.set_pace("demo")
+    assert r.finish(started)["status"] == "success"
+
+
 def test_pests_are_not_weeds():
     r = Rig()
     pests = both(("scan_weeds", "peppers"), ("clear_weeds", "peppers"))
     assert r.s.question("I have greenfly on my peppers, help", pests) == "I have greenfly on my peppers, help"
     assert r.s.run("I have greenfly on my peppers, help", pests, False, "Rub them off.")["say"] == "Rub them off."
-    for text in ("Get the weeds out", "Do some weeding", "Pull up the nettles"):
+    for text in ("Get the weeds out", "Do some weeding", "Pull up the nettles", "Clear them", "Pull up the brambles"):
         assert r.s.question(text, reply("clear_weeds")) is None, text
 
 
