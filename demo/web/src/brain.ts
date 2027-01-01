@@ -25,7 +25,7 @@ export interface Plant {
   label: string; // as people say it
   x: number; // mm
   y: number;
-  growth: number; // 0 to 1
+  growth: number; // 0 to 1; below 0 it's a seed that isn't up yet
   ready: boolean;
   dry: boolean;
   droop: number; // 0 to 1

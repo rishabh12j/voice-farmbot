@@ -14,7 +14,7 @@ import math
 import random
 from typing import Dict, Tuple
 
-from growmate_demo.garden import KINDS, MOST_WEEDS, TICKS_PER_DAY, Garden
+from growmate_demo.garden import KINDS, MOST_WEEDS, SOWN, TICKS_PER_DAY, Garden
 
 # ---- Starting values. demo/tests/test_play.py checks that they make a fair game. ----
 DRYING = 0.20                   # moisture lost a day: loam, mild weather, a pepper
@@ -23,6 +23,7 @@ WEATHER = {"mild": 1.0, "hot": 1.6, "rainy": 0.4}
 RAIN = 0.5                      # moisture gained on a rainy day
 CHANGING = (("mild", 0.5), ("hot", 0.3), ("rainy", 0.2))
 GROW = {"quick": 2.0, "normal": 1.0, "slow": 0.5}
+SPROUTS_IN = 0.5                # days for a seed to come up, in damp soil
 WEEDS_PER_M2 = 0.06             # a day
 WEED_REACH_MM = 250.0           # plants this close to a weed grow at half speed
 WEED_CLEAR_MM = 130.0          # a weed comes up at least this far from a stem
@@ -100,7 +101,9 @@ class Season:
             kind = KINDS[plant.kind]
             moisture = self._robot.moisture[index]
             self._robot.moisture[index] = min(max(moisture - drying * kind.thirst + rain, 0.0), 1.0)
-            if moisture > DRY_BELOW and plant.growth < 1:
+            if moisture > DRY_BELOW and plant.growth < 0:
+                plant.growth = min(0.0, plant.growth - SOWN * GROW[g.grow] / (SPROUTS_IN * TICKS_PER_DAY))
+            elif moisture > DRY_BELOW and plant.growth < 1:
                 speed = GROW[g.grow] * (0.5 if self._weedy(plant) else 1.0)
                 plant.growth = min(1.0, plant.growth + speed / (kind.days * TICKS_PER_DAY))
         self._tick += 1

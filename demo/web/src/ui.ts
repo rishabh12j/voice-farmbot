@@ -28,8 +28,12 @@ export function addLine(who: "you" | "robot" | "note", text: string) {
   line.textContent = text;
   talk.append(line);
   while (talk.childElementCount > KEEP_LINES) talk.firstElementChild!.remove();
+  showLatest();
+}
+
+function showLatest() {
   talk.scrollTop = talk.scrollHeight;
-  line.scrollIntoView({ block: "nearest" }); // on a phone the conversation can be below the fold
+  talk.lastElementChild?.scrollIntoView({ block: "nearest" }); // on a phone the conversation can be below the fold
 }
 
 /** Forget the conversation. */
@@ -55,6 +59,7 @@ const JOBS: Record<string, string> = {
   water_all: "water everything",
   check_sensor: "check the soil",
   check_moisture: "check the whole bed's soil",
+  sow_seeds: "sow seeds",
   mount_tool: "fetch a tool",
   stow_tool: "put the tool back",
   light_on: "lights on",
@@ -124,7 +129,9 @@ export function showState(state: State, waiting: Waiting) {
     speakButton.querySelector("span")!.textContent = !talking ? "Speak" : talking === "listening" ? "Done" : "Cancel";
   }
   resetButton.hidden = !state.stopped;
+  const wasBusy = document.body.classList.contains("busy");
   document.body.classList.toggle("busy", state.running);
+  if (wasBusy && !state.running) showLatest(); // the garden card has just grown back above it
   setStatus(
     waiting ? WAITING[waiting]
     : state.stopped ? "Stopped. Press Reset to carry on."

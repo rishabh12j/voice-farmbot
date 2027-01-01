@@ -12,13 +12,16 @@ import sys
 import tempfile
 from pathlib import Path
 
-from _harness import GH1_MAP, run_tests
+import yaml
 
-from growmate_demo.garden import KINDS, MOST_PLANTS, Garden, GardenError
+from _harness import GH1_CONFIG, GH1_MAP, run_tests
+
+from growmate_demo.garden import KINDS, MOST_PLANTS, SPACING_MM, Garden, GardenError
 from growmate_demo.robot import VirtualFarmBot
 from growmate_demo.scene import PROBE_OFFSET_MM
 from growmate_pi import intent_server
 
+CONFIG = yaml.safe_load(GH1_CONFIG.read_text(encoding="utf-8"))
 STATE = Path(tempfile.mkdtemp(prefix="growmate_garden_"))
 
 
@@ -151,6 +154,31 @@ def test_resizing_says_which_plants_no_longer_fit():
     for size in ((3.1, 1.5), (3, 9), ("3", 1.5), (None, None)):
         refused(lambda: g.resize(*size))
         assert (g.length, g.width) == (3, 1.5), size
+
+
+def test_every_bed_has_a_tray_with_every_seed():
+    for length, width in ((3, 1.5), (4.5, 2), (6, 3)):
+        config = Garden(length=length, width=width).fit(CONFIG)
+        seeding, reach = config["seeding"], config["robot"]["workspace"]
+        assert set(seeding["seeds"]) == set(KINDS)
+        rack = max(t["y"] for t in config["tools"].values())
+        for kind, at in seeding["seeds"].items():
+            assert rack + 180 < at["y"] < reach["y_max"] - 100 and at["x"] == 10, (width, kind, at)
+        assert seeding["spacing_mm"] >= SPACING_MM
+
+
+def test_a_sown_seed_is_younger_than_a_seedling():
+    garden = Garden()
+    index = garden.sow("Basil", 600, 600)
+    assert garden.plants[index].growth == -0.1
+    saved = garden.write({**garden.opening(), "growth": [-0.04]})
+    assert Garden.read(saved).plants[1].growth == -0.04
+    for impossible in (-0.11, 1.01):
+        try:
+            Garden.read(garden.write({**garden.opening(), "growth": [impossible]}))
+        except GardenError:
+            continue
+        raise AssertionError(impossible)
 
 
 def test_the_bed_can_be_full():

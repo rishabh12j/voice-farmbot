@@ -319,6 +319,84 @@ def test_stop_while_the_weeder_is_down_then_water():
     assert rig.finish(rig.ask("water_smart"))["status"] == "success" and rig.dry() == []
 
 
+def sown(rig):
+    return [p for p in rig.plants().values() if p["growth"] < 0]
+
+
+def test_sowing_puts_seeds_at_free_spots():
+    rig = Rig()
+    before = rig.plants()
+    result = rig.finish(rig.ask("sow_seeds", "three basil"))
+    assert result["status"] == "success" and "sowing 3 basil seeds" in result["say"], result
+    new = {i: p for i, p in rig.plants().items() if i not in before}
+    assert [(p["kind"], p["growth"] < 0) for p in new.values()] == [("Basil", True)] * 3, new
+    assert {i: p for i, p in rig.plants().items() if i in before}.keys() == before.keys()
+    for i in new:
+        assert rig.s.plot.spot_problem(new[i]["x"], new[i]["y"], moving=int(i)) is None
+    # The brain sees them too, so they can be watered like any other plant.
+    rig.ask("water", "basil")
+    rig.finish()
+    assert {int(i) for i in new} <= set(rig.watered)
+
+
+def test_sown_seeds_come_up():
+    rig = Rig(weather="mild")
+    rig.finish(rig.ask("sow_seeds", "a tomato"))
+    assert len(sown(rig)) == 1
+    rig.s.next_morning()
+    rig.s.advance(rig.s.plot.day_s / 2)
+    assert sown(rig) == [] and len(rig.plants()) == 13
+
+
+def test_seeds_are_kept_shared_and_taken_out_again():
+    rig = Rig()
+    rig.finish(rig.ask("sow_seeds", "two scallions"))
+    saved = rig.s.save()
+    assert len(Garden.read(rig.s.share()).plants) == 14
+    for left in (13, 12):
+        assert rig.s.edit("undo", {})["ok"]
+        assert len(rig.plants()) == left
+    assert rig.finish(rig.ask("water_smart"))["status"] == "success"
+    assert len(sown(Rig(text=saved))) == 2
+
+
+def test_every_size_of_bed_and_every_seed_can_be_sown():
+    for length, width in ((3, 1.5), (4, 3), (6, 2)):
+        rig = Rig("empty", length=length, width=width)
+        rig.finish(rig.ask("sow_seeds", "lettuce, basil, spearmint, scallion, marigold, pepper and tomato"), 3600)
+        assert sorted(p["kind"] for p in rig.plants().values()) == sorted(KINDS), (length, width, rig.plants())
+
+
+def test_a_bed_that_holds_no_more_says_so():
+    rig = Rig("empty", length=6, width=3)
+    spots = [(x, y) for x in range(300, 5500, 300) for y in range(300, 2600, 300)]
+    for x, y in spots[:78]:
+        assert rig.s.edit("add", {"kind": "Basil", "x": x, "y": y})["ok"], (x, y)
+    answer = rig.ask("sow_seeds", "three basil")
+    assert answer["kind"] == "say" and "room for 2 more" in answer["say"] and rig.motion() == [], answer
+    rig.finish(rig.ask("sow_seeds", "two basil"))
+    answer = rig.ask("sow_seeds", "basil")
+    assert answer["kind"] == "say" and "holds 80 plants" in answer["say"], answer
+
+
+def test_stop_while_carrying_a_seed_then_water():
+    rig = Rig()
+    rig.ask("sow_seeds", "three basil")
+    for _ in range(6000):
+        rig.s.advance(0.05)
+        if rig.s.robot.seed and rig.s.robot.position()[0] > 100:
+            break
+    else:
+        raise AssertionError("it never carried a seed")
+    rig.s.stop()
+    rig.s.advance(1)
+    rig.s.reset()
+    rig.s.advance(2)
+    assert len(rig.plants()) == 12 and not rig.s.robot.suction
+    assert rig.finish(rig.ask("water_smart"))["status"] == "success"
+    assert rig.finish(rig.ask("sow_seeds", "a basil"))["status"] == "success" and len(rig.plants()) == 13
+
+
 def test_scan_reports_the_count_without_moving():
     for spots, words in (((), "no weeds"), (WEEDS[:1], "1 weed "), (WEEDS, "3 weeds ")):
         rig = weedy(*spots)

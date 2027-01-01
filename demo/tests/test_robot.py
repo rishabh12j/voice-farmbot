@@ -190,6 +190,72 @@ def test_watering_wets_only_the_plant_below():
     assert r.robot.moisture[13] <= 1.0
 
 
+SEEDS = {"Basil": (10.0, 2350.0, -285.04), "Tomato": (10.0, 2380.0, -285.04)}
+SPOT = (1000.0, 700.0)
+
+
+def sower():
+    """A robot with the seeder on and two kinds of seed in reach."""
+    r = rig()
+    r.robot._garden = {**GARDEN, "seeds": SEEDS}
+    r.sown = []
+    r.robot.on_sown = lambda *seed: r.sown.append(seed)
+    r.do("T_3_1")
+    return r
+
+
+def fetch_and_sow(r, tray=SEEDS["Basil"], spot=SPOT, depth=-415):
+    for command in (f"M {tray[0]} {tray[1]} 0", "D_V_1", f"M {tray[0]} {tray[1]} {tray[2]}", f"M {tray[0]} {tray[1]} 0",
+                    f"M {spot[0]} {spot[1]} 0", f"M {spot[0]} {spot[1]} {depth}", "D_V_0"):
+        r.do(command)
+
+
+def to_map(r, kind="Basil", spot=SPOT):
+    r.do(f"P_1 {spot[0]} {spot[1]} 0.0 50.0 30.0 2.0 100.0 {kind} Seedling")
+
+
+def test_suction_carries_a_seed_to_where_it_ends():
+    r = sower()
+    fetch_and_sow(r)
+    assert r.robot.seed is None and r.sown == []        # in the soil, not on the map yet
+    to_map(r)
+    assert r.sown == [("Basil", *SPOT)], r.sown
+    to_map(r)                                           # there is only the one seed
+    assert len(r.sown) == 1
+
+
+def test_no_seed_no_plant():
+    """Wherever the sowing goes wrong, nothing comes up."""
+    for why, how in {
+        "suction away from the tray": dict(tray=(300.0, 2350.0, -285.04)),
+        "needle above the tray": dict(tray=(10.0, 2350.0, -200.0)),
+        "let go above the soil": dict(depth=-300),
+    }.items():
+        r = sower()
+        fetch_and_sow(r, **how)
+        to_map(r)
+        assert r.sown == [], why
+    r = sower()
+    r.do("T_3_2")
+    r.do("T_2_1")           # the nozzle has no needle
+    fetch_and_sow(r)
+    to_map(r)
+    assert r.sown == []
+
+
+def test_a_stop_drops_the_seed_and_the_suction():
+    r = sower()
+    for command in ("M 10 2350 0", "D_V_1", "M 10 2350 -285.04", "M 10 2350 0"):
+        r.do(command)
+    assert r.robot.seed == "Basil" and r.robot.suction
+    r.bridge.publish("e")
+    assert r.robot.seed is None and not r.robot.suction
+    r.bridge.publish("E")
+    r.do(f"M {SPOT[0]} {SPOT[1]} -415")
+    to_map(r)
+    assert r.sown == []
+
+
 def test_estop_mid_move():
     r = rig()
     r.do("T_2_1")

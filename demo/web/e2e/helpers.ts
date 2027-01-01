@@ -8,11 +8,16 @@ export const recorded: { model: string; examples: Example[]; garden: Example[] }
 const plain = (text: string) => text.toLowerCase().replace(/[^a-z ]/g, "");
 const replies = new Map([...recorded.examples, ...recorded.garden].map((e) => [plain(e.text), e.reply]));
 
+/** One of the AI's replies: a job and what it is for. */
+export const job = (action: string, target: string | null = null, response = "Right away.") =>
+  JSON.stringify({ intents: [{ action, target, question: null, response }] });
+
 /** Stand in for the Worker. Anything it has no reply for gets a polite no. */
-export async function stubAI(page: Page) {
+export async function stubAI(page: Page, more: Record<string, string> = {}) {
+  const extra = new Map(Object.entries(more).map(([text, reply]) => [plain(text), reply]));
   await page.route("**/api/classify", async (route) => {
     const { text } = route.request().postDataJSON();
-    const reply = replies.get(plain(text)) ??
+    const reply = extra.get(plain(text)) ?? replies.get(plain(text)) ??
       JSON.stringify({ intents: [{ action: "general_question", target: null, question: null, response: "Pardon?" }] });
     await route.fulfill({ json: { text: reply, model: "stub" } });
   });

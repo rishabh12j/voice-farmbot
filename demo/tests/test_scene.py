@@ -154,7 +154,25 @@ def test_a_full_size_bed_is_the_maynooth_one():
     assert config["safety"]["workspace_bounds"] == CONFIG["safety"]["workspace_bounds"]
     plants = [line for line in XML.splitlines() if re.search(r'<geom .*name="(plant|soil)_\d', line)]
     assert len(plants) == 112
-    assert [line for line in XML.splitlines() if line not in plants] == xml.splitlines()
+    seeds = [line for line in xml.splitlines() if re.search(r'name="seed(s_|_tray|_post)', line)]
+    assert len(seeds) == 9      # the tray, its post and seven kinds of seed: only a visitor's own bed has them
+    assert [line for line in XML.splitlines() if line not in plants] == [line for line in xml.splitlines() if line not in seeds]
+
+
+def test_the_needle_reaches_the_seeds_and_the_soil():
+    tip = min(heights(g)[0] for g in shapes_of("seeder")) - DATA.body("seeder").xpos[2]
+    for length, width in ((3, 1.5), (6, 3)):
+        config, xml = bed(length, width)
+        model = mujoco.MjModel.from_xml_string(xml)
+        data = mujoco.MjData(model)
+        mujoco.mj_forward(model, data)
+        for kind, at in config["seeding"]["seeds"].items():
+            pocket = data.geom(f"seeds_{kind}")
+            assert near(pocket.xpos[:2] * 1000, (at["x"], at["y"])), kind
+            top = pocket.xpos[2] + model.geom(f"seeds_{kind}").size[1]
+            assert -0.004 < at["z"] / 1000 + tip - top < 0.001, (kind, at["z"] / 1000 + tip, top)
+        soil = data.geom("bed_soil").xpos[2] + model.geom("bed_soil").size[2]
+        assert 0.005 < soil - (config["seeding"]["sow_z"] / 1000 + tip) < 0.02
 
 
 def test_fitting_a_bed_leaves_the_shared_config_alone():

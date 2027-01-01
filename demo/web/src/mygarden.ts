@@ -228,6 +228,11 @@ function showCard() {
   put(card.querySelector("h2")!, plant.label[0].toUpperCase() + plant.label.slice(1));
   const wet = moisture[selected!] ?? 0;
   put(card.querySelector(".soil-now")!, plant.dry ? "Dry soil. It needs water." : wet < DAMP ? "Damp soil." : "Wet soil.");
+  if (plant.growth < 0) {
+    put(card.querySelector(".growing")!, plant.dry ? "A sown seed. It won't come up until it's watered." : "Just sown. It should come up within a day.");
+    pickOne.disabled = true;
+    return;
+  }
   const grown = Math.min(Math.floor(plant.growth * 100), plant.ready ? 100 : 99);
   put(card.querySelector(".growing")!,
     plant.ready ? "Full-grown. Ready to pick." : `${grown}% grown.${plant.dry ? " It won't grow until it's watered." : ""}`);

@@ -57,6 +57,11 @@ TICKS_PER_DAY = 240
 # The soil probe goes in 100 mm beside a stem. Any closer than this and it
 # could be nearer to the neighbour.
 SPACING_MM = 210.0
+SOWN = -0.1                 # the growth of a seed just sown; it is a seedling at 0
+# Where the seed tray's first pocket is in a full-size bed, mm: past the tool
+# rack, and as high. One pocket for each kind of plant.
+_TRAY_X, _TRAY_Y, _POCKET_MM = 10.0, 2350.0, 30.0
+_ALSO_CALLED = {"Scallion": ["spring onion", "green onion"], "Spearmint": ["mint"]}
 _LONGEST_TEXT = 60_000
 _MOST_BRACKETS = 300         # a full bed needs about 100; more could nest too deep to parse
 _BIGGEST_SEED = 2**31
@@ -73,7 +78,7 @@ class Plant:
     kind: str
     x: float            # mm, like everything the robot is told
     y: float
-    growth: float = 0.0  # 0 is a seedling, 1 is full-grown
+    growth: float = 0.0  # 0 is a seedling, 1 is full-grown; below 0 it's still a seed
 
 
 @dataclass
@@ -124,15 +129,16 @@ class Garden:
         def whole(value, least, most) -> bool:
             return type(value) is int and least <= value <= most
 
-        def part(value, most=1.0) -> bool:
-            return type(value) in (int, float) and 0 <= value <= most
+        def part(value, most=1.0, least=0.0) -> bool:
+            return type(value) in (int, float) and least <= value <= most
 
-        def shares(values) -> bool:
-            return isinstance(values, list) and len(values) == len(self.plants) and all(map(part, values))
+        def shares(values, least=0.0) -> bool:
+            return (isinstance(values, list) and len(values) == len(self.plants)
+                    and all(part(value, least=least) for value in values))
 
         if not (isinstance(got, dict)
                 and whole(got.get("day"), 1, _LONGEST_PLAY) and whole(got.get("tick"), 0, TICKS_PER_DAY - 1)
-                and shares(got.get("growth")) and shares(got.get("moisture"))
+                and shares(got.get("growth"), least=SOWN) and shares(got.get("moisture"))
                 and isinstance(got.get("weeds"), list) and len(got["weeds"]) <= MOST_WEEDS
                 and all(isinstance(w, list) and len(w) == 2 and part(w[0], reach["x_max"]) and part(w[1], reach["y_max"])
                         for w in got["weeds"])
@@ -217,6 +223,10 @@ class Garden:
         fitted["robot"]["workspace"] = reach
         # Right for this drawn soil only. On a real bed it has to be measured.
         fitted["weeding"] = {"plunge_z": -445}
+        rack_z = next(iter(fitted["tools"].values()))["z"]
+        fitted["seeding"] = {"sow_z": -415, "spacing_mm": SPACING_MM, "seeds": {
+            kind: {"x": _TRAY_X, "y": round(_TRAY_Y + _POCKET_MM * i - narrower, 1), "z": rack_z,
+                   "aliases": _ALSO_CALLED.get(kind, [])} for i, kind in enumerate(KINDS)}}
         fitted["safety"]["workspace_bounds"].update(x=[0, reach["x_max"]], y=[0, reach["y_max"]])
         return fitted
 
@@ -252,6 +262,12 @@ class Garden:
         self._last += 1
         self.plants[self._last] = Plant(kind, round(x, 1), round(y, 1))
         return self._last
+
+    def sow(self, kind: str, x: float, y: float) -> int:
+        """As ``add``, but it is still a seed."""
+        index = self.add(kind, x, y)
+        self.plants[index].growth = SOWN
+        return index
 
     def move(self, index: int, x: float, y: float) -> None:
         plant = self.find(index)

@@ -14,10 +14,11 @@ from typing import Callable, List, Optional
 
 import yaml
 
-from growmate_demo.garden import KINDS, SETTINGS, Garden, GardenError, Plant
+from growmate_demo.garden import KINDS, MOST_PLANTS, SETTINGS, Garden, GardenError, Plant
 from growmate_demo.season import DRY_BELOW, WEED_CLEAR_MM, Season, droop
 from growmate_demo.session import _NEEDS_CAMERA, DemoSession, _say
 from growmate_pi import intent_server
+from growmate_pi.bt.builder import MOST_SEEDS, sow_requests
 
 _NEW_SOIL = 0.5         # moisture around something just planted
 _MOST_UNDO = 50
@@ -67,6 +68,7 @@ class GardenSession(DemoSession):
         self._pulled = start["pulled"]
         self.robot.on_watered = self._count_watering
         self.robot.on_weeding = self._pull_weeds
+        self.robot.on_sown = self._sown
         self.robot.pace = "game"
         self._paused = False
         self._note: Optional[dict] = None       # about this morning's routine
@@ -78,6 +80,12 @@ class GardenSession(DemoSession):
         # own map-based program, which this robot doesn't have.
         if not self.plot.plants and any(i["action"] in ("water_all", "water_smart") for i in items):
             return _say(_NOTHING_PLANTED)
+        room = MOST_PLANTS - len(self.plot.plants)
+        sowing = sum(min(count, MOST_SEEDS) for i in items if i["action"] == "sow_seeds"
+                     for count, _ in sow_requests(str(i.get("target") or "")))
+        if sowing > room:
+            return _say(f"There's only room for {room} more plant{'s' if room > 1 else ''} in this garden."
+                        if room > 0 else f"The bed is full. It holds {MOST_PLANTS} plants.")
         weeds = self.season.weeds
         self._weed_list.write_text(yaml.safe_dump([[list(at), 30.0, False, True] for at in weeds.values()]),
                                    encoding="utf-8")
@@ -101,6 +109,12 @@ class GardenSession(DemoSession):
             if math.hypot(wx - x, wy - y) <= _WEEDER_REACH_MM:
                 del self.season.weeds[index]
                 self._pulled += 1
+
+    def _sown(self, kind: str, x: float, y: float) -> None:
+        index = self.plot.sow(kind, x, y)
+        self._tell_robot(index, _NEW_SOIL)
+        self._can_undo(lambda: self._take_out(index))
+        self.plot.save_map(self._map)
 
     # ---------- Changing the garden -------------------------------------------
 

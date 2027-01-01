@@ -2,6 +2,7 @@
  * MuJoCo only knows where Maynooth's plants stand and how tall they are, and
  * nothing about the visitor's. */
 import * as THREE from "three";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 
 interface Model {
   plant: string;
@@ -50,6 +51,8 @@ export async function loadGarden(folder: string): Promise<GardenFiles> {
 }
 
 const SEEDLING = 0.25; // how big a plant starts, next to full-grown
+const SEED = "seeds"; // drawn for anything not up yet, whatever it will be
+const LABEL = 0.05; // how far the label beside a sown seed stands out of the soil, m
 const LIMP = 0.65; // how tall a plant that badly needs water stands
 const FRESH = new THREE.Color(1, 1, 1);
 const PARCHED = new THREE.Color(1, 0.82, 0.42); // the leaves' own colour is multiplied by this
@@ -69,10 +72,13 @@ export function lookOf({ models }: GardenFiles, index: number, kind: string): Lo
   return { model: kinds[index % kinds.length], turn: (index * 137.508) % 360, scale: 0.9 + 0.1 * ((index * 0.618) % 1) };
 }
 
+const isSeed = (plant: Planted) => plant.growth < 0;
+
 /** All the plants in a bed, one instanced mesh per model. */
 export class Plants {
   readonly group = new THREE.Group();
   private readonly material: THREE.MeshStandardMaterial;
+  private readonly plain = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 });
   private readonly meshes = new Map<string, THREE.InstancedMesh>();
   private plants: ReadonlyMap<number, Planted> = new Map();
   private drawnAs = "";
@@ -90,7 +96,10 @@ export class Plants {
     this.drawnAs = now;
     this.plants = plants;
     const byModel = new Map<string, number[]>();
-    for (const [index, { look }] of plants) byModel.set(look.model, [...(byModel.get(look.model) ?? []), index]);
+    for (const [index, plant] of plants) {
+      const name = isSeed(plant) ? SEED : plant.look.model;
+      byModel.set(name, [...(byModel.get(name) ?? []), index]);
+    }
     for (const [name, mesh] of this.meshes) if (!byModel.has(name)) mesh.count = 0;
     const [at, turn, matrix, colour] = [new THREE.Vector3(), new THREE.Quaternion(), new THREE.Matrix4(), new THREE.Color()];
     for (const [name, indexes] of byModel) {
@@ -99,7 +108,7 @@ export class Plants {
         const plant = plants.get(index)!;
         turn.setFromAxisAngle(new THREE.Vector3(0, 0, 1), (plant.look.turn * Math.PI) / 180);
         mesh.setMatrixAt(slot, matrix.compose(at.set(plant.x, plant.y, this.soilZ), turn, size(plant)));
-        mesh.setColorAt(slot, colour.lerpColors(FRESH, PARCHED, plant.droop));
+        mesh.setColorAt(slot, isSeed(plant) ? FRESH : colour.lerpColors(FRESH, PARCHED, plant.droop));
       });
       mesh.count = indexes.length;
       mesh.instanceMatrix.needsUpdate = mesh.instanceColor!.needsUpdate = true;
@@ -110,8 +119,9 @@ export class Plants {
   private meshFor(name: string, room: number): THREE.InstancedMesh {
     const old = this.meshes.get(name);
     if (old && old.instanceMatrix.count >= room) return old;
-    const mesh = new THREE.InstancedMesh(old?.geometry ?? geometry(this.files, this.files.models[name]), this.material, Math.ceil(room / 8) * 8);
-    mesh.name = this.files.models[name].plant;
+    const [shape, material] = name === SEED ? [mound, this.plain] : [() => geometry(this.files, this.files.models[name]), this.material];
+    const mesh = new THREE.InstancedMesh(old?.geometry ?? shape(), material, Math.ceil(room / 8) * 8);
+    mesh.name = name === SEED ? SEED : this.files.models[name].plant;
     mesh.castShadow = mesh.receiveShadow = true;
     old?.removeFromParent();
     old?.dispose();
@@ -120,7 +130,7 @@ export class Plants {
     return mesh;
   }
 
-  /** How many plants of each kind are drawn. */
+  /** How many plants of each kind are drawn, and how many seeds. */
   drawn(): Record<string, number> {
     const drawn: Record<string, number> = {};
     for (const mesh of this.meshes.values()) if (mesh.count) drawn[mesh.name] = (drawn[mesh.name] ?? 0) + mesh.count;
@@ -129,7 +139,7 @@ export class Plants {
 
   /** How tall each plant is drawn, m. */
   heights = (): Map<number, number> =>
-    new Map([...this.plants].map(([index, plant]) => [index, size(plant).z * this.files.models[plant.look.model].height]));
+    new Map([...this.plants].map(([index, plant]) => [index, isSeed(plant) ? LABEL : size(plant).z * this.files.models[plant.look.model].height]));
 
   /** Where a plant leaves the soil. */
   base(index: number): THREE.Vector3 | null {
@@ -143,10 +153,24 @@ export class Plants {
       mesh.dispose();
     }
     this.material.dispose();
+    this.plain.dispose();
   }
 }
 
+/** What marks a sown seed: a little heap of soil, and a label stuck in it. */
+function mound(): THREE.BufferGeometry {
+  const heap = new THREE.SphereGeometry(0.036, 18, 6, 0, 2 * Math.PI, 0, Math.PI / 2).rotateX(Math.PI / 2).scale(1, 1, 0.42);
+  const label = new THREE.BoxGeometry(0.016, 0.002, LABEL + 0.02).translate(0.034, 0, LABEL / 2 - 0.01);
+  for (const [shape, colour] of [[heap, 0x5b4433], [label, 0xf3efe2]] as const) {
+    const [r, g, b] = new THREE.Color(colour).toArray();
+    const count = shape.attributes.position.count;
+    shape.setAttribute("color", new THREE.BufferAttribute(Float32Array.from({ length: count * 3 }, (_, i) => [r, g, b][i % 3]), 3));
+  }
+  return mergeGeometries([heap, label])!;
+}
+
 function size({ look, growth, droop }: Planted): THREE.Vector3 {
+  if (growth < 0) return new THREE.Vector3(1, 1, 1);
   const full = look.scale * (SEEDLING + (1 - SEEDLING) * growth);
   const wide = full * (1 + 0.08 * droop); // leaves that hang down also hang out
   return new THREE.Vector3(wide, wide, full * (1 - (1 - LIMP) * droop));

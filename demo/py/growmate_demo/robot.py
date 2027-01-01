@@ -5,6 +5,10 @@ One queued item is one busy cycle, as on the real robot. A tool change is four
 moves and a pin check (``map_handler/tool_sequencer.py``), so the brain sees
 the tool seat halfway through it.
 
+The seeder's needle picks a seed up when its suction is on in a tray pocket, and
+lets it go when the suction ends. A seed counts as planted once it is in the
+soil and the brain has put it on the map.
+
 Water and soil are a simple model: watering raises one plant's moisture, and
 the probe's reading falls as moisture rises, between the two values measured
 on gh1.
@@ -15,7 +19,7 @@ from __future__ import annotations
 import math
 import re
 from collections import deque
-from typing import Callable, Deque, Dict, Iterator, Optional, Tuple
+from typing import Callable, Deque, Dict, Iterator, List, Optional, Tuple
 
 # Fastest speed across the bed and up/down, mm/s. "real" is gh1's firmware
 # setting (400 steps/s at 5 and 25 steps per mm). "game" is for My garden, where
@@ -36,8 +40,10 @@ _PROBE_REACH_MM = 250.0
 _SPRAY_RADIUS_MM = 100.0
 _FULL_WATERING = 0.8
 
-_NOZZLE, _PROBE, _WEEDER = "watering_nozzle", "soil_sensor", "weeder"
+_NOZZLE, _PROBE, _WEEDER, _SEEDER = "watering_nozzle", "soil_sensor", "weeder", "seeder"
 _WEEDS_AT_MM = -430.0   # the weeder's tip is in the soil from about here down
+_POCKET_MM = 11.0       # how far off the middle of a pocket the needle still finds a seed
+_NEEDLE_IN_MM = 3.0     # the needle is this much shorter than the soil probe
 _SOIL_PIN, _TOOL_PIN = 59, 63
 _TOOL_CMD = re.compile(r"T_([1-5])_([12])")
 
@@ -62,10 +68,14 @@ class VirtualFarmBot:
         self.on_uart: Callable[[str], None] = lambda line: None
         self.on_watered: Callable[[int], None] = lambda index: None     # the plant's number
         self.on_weeding: Callable[[float, float], None] = lambda x, y: None     # the weeder is in the soil here
+        self.on_sown: Callable[[str, float, float], None] = lambda kind, x, y: None
 
         self.pace = "demo"
         self.mounted_tool: Optional[str] = None
         self.pump_on = False
+        self.suction = False
+        self.seed: Optional[str] = None         # the kind on the needle
+        self._in_soil: List[Tuple[str, float, float]] = []      # sown, but not on the map yet
         self.light_on = False
         self.estopped = False
         # Every third plant starts wet, so "water the dry ones" has a choice.
@@ -125,6 +135,9 @@ class VirtualFarmBot:
             x, y, z = self._world.position()
             if z <= _WEEDS_AT_MM:
                 self.on_weeding(x, y)
+        if self.suction and self.mounted_tool == _SEEDER and self.seed is None:
+            self.seed = next((kind for kind, at in self._garden.get("seeds", {}).items()
+                              if math.dist(at, self._world.position()) <= _POCKET_MM), None)
 
     # ---------- Commands ------------------------------------------------------
 
@@ -147,6 +160,8 @@ class VirtualFarmBot:
             return [self._read_soil]
         if command in ("D_W_1", "D_W_0"):
             return [lambda: self._switch(self._set_pump, command == "D_W_1")]
+        if command in ("D_V_1", "D_V_0"):
+            return [lambda: self._switch(self._set_suction, command == "D_V_1")]
         if command in ("D_L_1", "D_L_0"):
             return [lambda: self._switch(self._set_light, command == "D_L_1")]
         if command == "H_0":
@@ -162,14 +177,18 @@ class VirtualFarmBot:
                 return None
             if all(map(math.isfinite, (x, y, z))):
                 return [lambda: self._move(x, y, z)]
+        if head == "P_1" and len(rest) == 9:
+            self._put_on_map(rest[7], float(rest[0]), float(rest[1]))
+            return []
         return None
 
     def _stop(self) -> None:
-        """Emergency stop: hold position, pump off, forget everything queued."""
+        """Emergency stop: hold position, pump and suction off, forget everything queued."""
         self.estopped = True
         self._queue.clear()
         self._pin_check_waiting = False
         self._set_pump(False)
+        self.suction, self.seed = False, None
         self._world.set_target(*self._world.position())
         if self._current is not None:
             self.on_uart("R03")
@@ -240,7 +259,7 @@ class VirtualFarmBot:
 
         def let_go():
             if self.mounted_tool == tool:
-                self.mounted_tool = None
+                self.mounted_tool = self.seed = None
                 self._world.release(tool)
             yield from self._move(*slot, high)
 
@@ -285,6 +304,22 @@ class VirtualFarmBot:
         if not on and self._watering is not None:
             index, self._watering = self._watering, None
             self.on_watered(index)
+
+    def _set_suction(self, on: bool) -> None:
+        self.suction = on
+        if not on and self.seed:
+            x, y, z = self._world.position()
+            if z <= self._garden["soil_z"] - _NEEDLE_IN_MM:
+                self._in_soil.append((self.seed, x, y))
+            self.seed = None
+
+    def _put_on_map(self, name: str, x: float, y: float) -> None:
+        """Only a seed that is really there comes up."""
+        for seed in self._in_soil:
+            kind, at_x, at_y = seed
+            if kind.replace(" ", "_") == name and math.hypot(at_x - x, at_y - y) <= _POCKET_MM:
+                self._in_soil.remove(seed)
+                return self.on_sown(kind, x, y)
 
     def _set_light(self, on: bool) -> None:
         self.light_on = on

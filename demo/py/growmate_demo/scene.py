@@ -48,6 +48,11 @@ _FAR_X, _FAR_Y = 2.7, 1.4
 _DRY_SOIL, _WET_SOIL = (0.56, 0.46, 0.37), (0.25, 0.18, 0.14)
 _LEAF = (0.30, 0.58, 0.25)
 _WOOD = (0.72, 0.60, 0.46)
+_TRAY = (0.16, 0.17, 0.18)
+# Roughly the seeds' own colours, lightest to darkest along the tray.
+_SEEDS = ((0.90, 0.85, 0.72), (0.18, 0.15, 0.13), (0.42, 0.28, 0.18), (0.12, 0.12, 0.13),
+          (0.80, 0.66, 0.40), (0.93, 0.83, 0.55), (0.86, 0.74, 0.52))
+_NEEDLE = 0.072                              # FarmBot's seeder, below the head
 
 
 def soil_colour(moisture: float) -> Tuple[float, float, float]:
@@ -70,6 +75,8 @@ def read_garden(map_path, config_path) -> dict:
         },
         "tools": {name: dict(tool) for name, tool in config["tools"].items()},
         "workspace": dict(config["robot"]["workspace"]),
+        "seeds": {kind: (at["x"], at["y"], at["z"])
+                  for kind, at in config.get("seeding", {}).get("seeds", {}).items()},
         "soil_z": SOIL_Z_MM,
     }
 
@@ -89,7 +96,7 @@ def garden_scene(config: dict, parts: dict) -> str:
     short = [round((full - workspace[key]) / 1000, 4) for full, key in zip(_REACH_MM, ("x_max", "y_max"))]
     fitted = {body: [{**m, "vertex": _slide_in(m["vertex"], *short)} for m in meshes]
               if body in ("track", "gantry") else meshes for body, meshes in parts.items()}
-    return _scene(config["tools"], workspace, fitted, [], *short)
+    return _scene(config["tools"], workspace, fitted, _seed_tray(config["seeding"]["seeds"]), *short)
 
 
 def _slide_in(vertex: List[float], short_x: float, short_y: float) -> List[float]:
@@ -104,10 +111,10 @@ def _slide_in(vertex: List[float], short_x: float, short_y: float) -> List[float
     return moved
 
 
-def _scene(tools: Dict[str, dict], workspace: dict, parts: dict, posts: List[str],
+def _scene(tools: Dict[str, dict], workspace: dict, parts: dict, extras: List[str],
            short_x: float = 0.0, short_y: float = 0.0) -> str:
     """``short_x``, ``short_y``: how much smaller the bed is than a Genesis XL's, m."""
-    static = [*_bed(short_x, short_y), *_looks("track", parts), *_rack(tools, parts), *posts]
+    static = [*_bed(short_x, short_y), *_looks("track", parts), *_rack(tools, parts), *extras]
     bodies = [_robot(workspace, parts, short_y), *(_tool(n, t, parts) for n, t in tools.items())]
     welds = [w for n, t in tools.items() for w in _welds(n, t)]
     newline = "\n    "
@@ -245,6 +252,20 @@ def _rack(tools: Dict[str, dict], parts: dict) -> List[str]:
     looks = [geom for y in middles for geom in _looks("toolbay", parts, (x, y, z))]
     return looks + [_box((_BED_X[0] + _WALL, middles[0] - 0.15, _BED_TOP - 0.05),
                          (x - 0.105, middles[-1] + 0.15, z - 0.015), _WOOD)]
+
+
+def _seed_tray(seeds: Dict[str, dict]) -> List[str]:
+    """A tray on a post beside the tool rack, with a pocket for each kind of seed."""
+    places = [_at(seed) for seed in seeds.values()]
+    x, z = places[0][0], places[0][2] - _NEEDLE         # where the needle's tip stops
+    first, last = places[0][1], places[-1][1]
+    return [
+        _box((x - 0.02, first - 0.02, z - 0.02), (x + 0.02, last + 0.02, z - 0.001), _TRAY, name="seed_tray"),
+        _box((x - 0.01, (first + last) / 2 - 0.02, _SOIL - 0.05), (x + 0.01, (first + last) / 2 + 0.02, z - 0.02),
+             _WOOD, name="seed_post"),
+        *(_geom("cylinder", (0.011, 0.001), colour, pos=(x, y, z), name=f"seeds_{kind}")
+          for kind, (_, y, _), colour in zip(seeds, places, _SEEDS)),
+    ]
 
 
 # ---------- The bed -------------------------------------------------------------

@@ -99,6 +99,17 @@ def test_plants_grow_to_full_size_and_stop():
         assert p.growth() == [1.0], (kind, p.growth())
 
 
+def test_a_sown_seed_comes_up_within_a_day_if_its_soil_is_damp():
+    for grow, days in (("quick", 0.25), ("normal", 0.5), ("slow", 1)):
+        plot = Plot("Basil", grow=grow)
+        plot.g.plants[1].growth = -0.1
+        assert -0.1 < plot.days(0.9 * days).g.plants[1].growth < 0, grow
+        assert plot.days(0.2 * days).g.plants[1].growth >= 0, grow
+    dry = Plot("Basil", moisture=0.1)
+    dry.g.plants[1].growth = -0.1
+    assert dry.days(1).g.plants[1].growth == -0.1
+
+
 def test_growing_speed():
     for grow, share in (("quick", 2 / 9), ("normal", 1 / 9), ("slow", 0.5 / 9)):
         close(Plot("Mixed Pepper", grow=grow).days(1, step=0.1).growth()[0], share)
