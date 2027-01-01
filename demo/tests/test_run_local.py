@@ -81,6 +81,27 @@ def test_the_whole_prompt_fits():
     assert options.get("num_ctx", 4096) >= letters / 3.5 + options["num_predict"], (options, letters)
 
 
+def test_questions_go_out_with_the_one_before():
+    sent, real = [], run_local.urllib.request.urlopen
+
+    def fake(request, timeout):
+        sent.append(json.loads(request.data))
+        return io.BytesIO(b'{"message": {"content": " Every few days. "}}')
+
+    run_local.urllib.request.urlopen = fake
+    try:
+        before = {"question": "How often should I water basil?", "answer": "Every day or two."}
+        assert run_local.answer(json.dumps({"text": "and in winter?", "before": before}).encode()) == "Every few days."
+        run_local.answer(b'{"text": "why?"}')
+    finally:
+        run_local.urllib.request.urlopen = real
+    assert [m["role"] for m in sent[0]["messages"]] == ["system", "user", "assistant", "user"]
+    assert sent[0]["messages"][2]["content"] == "Every day or two."
+    assert [m["role"] for m in sent[1]["messages"]] == ["system", "user"]
+    # Another window would make Ollama load the model again, which takes longer than the page waits.
+    assert sent[0]["options"]["num_ctx"] == run_local.WINDOW and "format" not in sent[0]
+
+
 def test_two_copies_cannot_share_a_port():
     first = run_local.serve(0, {})
     try:

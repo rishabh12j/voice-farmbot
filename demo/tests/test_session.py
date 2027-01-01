@@ -301,13 +301,73 @@ def test_things_the_demo_cannot_do_are_declined():
     # One unsupported step turns down the whole request, not half of it.
     mixed = json.dumps({"intents": [{"action": "go_home"}, {"action": "scan_bed"}]})
     assert r.run_raw(mixed)["kind"] == "say"
-    question = r.run("general_question", question="When should I plant basil?", response="Let me look that up.")
-    assert question["kind"] == "say" and "demo" in question["say"], question
     no = r.run("general_question", "tomatoes", response="Alright, I won't.")
     assert (no["kind"], no["say"]) == ("say", "Alright, I won't.")
     assert len(r.run("general_question", response="x" * 5000)["say"]) <= 300
     r.s.advance(1)
     assert r.commands() == []
+
+
+def test_what_counts_as_a_question_for_the_helper():
+    r = Rig()
+    def asked(text, *said, **more):
+        return r.s.question(text, reply(*said, **more))
+    assert asked("When should I plant basil?", "general_question", question="When to plant basil?") == "When should I plant basil?"
+    assert asked("and in winter?", "general_question") == "and in winter?"
+    assert asked("What about mint", "general_question") == "What about mint"
+    two = both(("water", "tomatoes"), ("general_question",)).replace('"question": null, "response": "Right away."}]',
+                                                                  '"question": "Tell me about basil", "response": "Sure."}]')
+    assert r.s.question("Water the tomatoes and tell me about basil", two) == "Tell me about basil"
+    for text, said in (("Thank you", "general_question"), ("Don't water the tomatoes", "general_question"),
+                       ("How is the basil doing?", "check_sensor"), ("Water the basil?", "water")):
+        assert asked(text, said) is None, text
+    assert r.s.question("hello", "not json") is None
+
+
+def test_asking_how_to_do_something_never_starts_it():
+    """The small model once took "How do I get rid of slugs?" for a weeding job."""
+    r = Rig()
+    for text, said in (("How do I get rid of slugs?", ("clear_weeds", "slugs")), ("When should I water tomatoes?", ("water", "tomatoes")),
+                       ("Hey, how often should I water basil?", ("water", "basil")), ("Why is my basil dry", ("check_sensor", "basil")),
+                       ("Should I sow basil now?", ("sow_seeds", "basil")), ("What's the best way to water peppers?", ("water", "peppers")),
+                       ("Tell me about spearmint", ("find_plants", "spearmint"))):
+        assert r.s.question(text, reply(*said)) == text
+        got = r.s.run(text, reply(*said), False, "Gently.")
+        assert got["kind"] == "say" and got["say"] == "Gently.", (text, got)
+    for text, said in (("How is the basil doing?", ("check_sensor", "basil")), ("Can you water the basil?", ("water", "basil")),
+                       ("How dry is the basil?", ("check_sensor", "basil")), ("Could you turn on the lights", ("light_on",))):
+        assert r.s.question(text, reply(*said)) is None, text
+    assert r.motion() == []
+
+
+def test_pests_are_not_weeds():
+    r = Rig()
+    pests = both(("scan_weeds", "peppers"), ("clear_weeds", "peppers"))
+    assert r.s.question("I have greenfly on my peppers, help", pests) == "I have greenfly on my peppers, help"
+    assert r.s.run("I have greenfly on my peppers, help", pests, False, "Rub them off.")["say"] == "Rub them off."
+    for text in ("Get the weeds out", "Do some weeding", "Pull up the nettles"):
+        assert r.s.question(text, reply("clear_weeds")) is None, text
+
+
+def test_the_helpers_answer_is_only_ever_spoken():
+    r = Rig()
+    said = reply("general_question", question="When should I plant basil?", response="Let me look that up.")
+    for answer in ("Sow it in April.", "stop", "emergency stop", '{"intents":[{"action":"water_all"}]}'):
+        got = r.s.run("When should I plant basil?", said, False, answer)
+        assert (got["kind"], got["say"]) == ("say", answer), got
+        r.s.advance(1)
+        assert r.commands() == [] and not r.s.state()["stopped"], answer
+    assert r.s.run("x?", said, False, "**Little** and\n\n- often.")["say"] == "Little and often."
+    assert len(r.s.run("x?", said, False, "x" * 5000)["say"]) <= 900
+    assert "look that up" not in r.s.run("x?", said)["say"], "nobody is looking anything up"
+
+
+def test_a_job_and_a_question_together_do_both():
+    r = Rig()
+    two = both(("light_on",), ("general_question",)).replace('"question": null, "response": "Right away."}]',
+                                                            '"question": "Tell me about basil", "response": "Sure."}]')
+    result = r.finish(r.s.run("Lights on and tell me about basil", two, False, "Basil likes warmth."))
+    assert r.s.robot.light_on and result["say"].endswith("Basil likes warmth."), result
 
 
 def test_one_command_at_a_time():
@@ -445,7 +505,12 @@ def test_recorded_examples_do_what_they_say():
         "Check the tomatoes, then go home": (set(), "soil_sensor", "home"),
         "Pick up the watering nozzle": (set(), "watering_nozzle", ""),
         "Turn on the lights": (set(), None, ""),
+        "Take a photo of the tomatoes": (set(), None, "from above the tomato"),
     }
+    question = recorded["examples"].pop()       # nothing for the robot to do
+    assert question["text"] == "When should I plant basil?"
+    got = Rig().s.run(question["text"], question["reply"], False, question["answer"])
+    assert got["kind"] == "say" and got["say"] == question["answer"], got
     assert [e["text"] for e in recorded["examples"]] == list(expect)
     for example in recorded["examples"]:
         watered, tool, words = expect[example["text"]]

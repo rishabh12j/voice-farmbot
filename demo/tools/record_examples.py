@@ -15,7 +15,7 @@ import json
 import urllib.request
 from pathlib import Path
 
-from run_local import ask_ollama
+from run_local import answer_question, ask_ollama
 
 DEMO = Path(__file__).resolve().parents[1]
 OUT = DEMO / "web" / "public" / "examples.json"
@@ -28,15 +28,22 @@ EXAMPLES = (
     "Check the tomatoes, then go home",
     "Pick up the watering nozzle",
     "Turn on the lights",
+    "Take a photo of the tomatoes",
+    "When should I plant basil?",
 )
 # For My garden, where the plants are whatever the visitor put there.
 GARDEN_EXAMPLES = (
     "Water the dry ones",
-    "How are the tomatoes?",
+    "How is my garden doing?",
+    "Sow three basil",
     "Water the lettuces, then go home",
     "Clear the weeds",
+    "Check the moisture",
+    "Show me the whole bed",
+    "How often should I water basil?",
     "Water everything",
 )
+QUESTIONS = {"When should I plant basil?", "How often should I water basil?"}     # the helper's answer is kept too
 
 
 def post(url: str, body: dict) -> dict:
@@ -53,7 +60,7 @@ def main() -> None:
     ap.add_argument("--ollama", metavar="MODEL", help="use this local model instead of the Worker")
     args = ap.parse_args()
 
-    recorded = {}
+    recorded, answers = {}, {}
     for text in EXAMPLES + GARDEN_EXAMPLES:
         if args.ollama:
             reply = ask_ollama(text, model=args.ollama)
@@ -64,7 +71,12 @@ def main() -> None:
         # Drop the model's spacing; the page only parses this.
         recorded[text] = json.dumps(json.loads(reply), ensure_ascii=False)
         print(f"{text}\n    {recorded[text]}")
-    lists = {name: [{"text": text, "reply": recorded[text]} for text in texts]
+        if text in QUESTIONS:
+            answers[text] = answer_question(text, model=args.ollama) if args.ollama else post(
+                f"{args.worker}/api/answer", {"text": text})["text"]
+            print(f"    {answers[text]}")
+    lists = {name: [{"text": text, "reply": recorded[text], **({"answer": answers[text]} if text in answers else {})}
+                    for text in texts]
              for name, texts in (("examples", EXAMPLES), ("garden", GARDEN_EXAMPLES))}
     OUT.write_text(json.dumps({"model": model, "date": datetime.date.today().isoformat(), **lists},
                               indent=1, ensure_ascii=False) + "\n", encoding="utf-8")

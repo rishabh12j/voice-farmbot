@@ -2,9 +2,9 @@
 
     venv-demo/Scripts/python demo/tools/run_local.py      (or double-click demo/run_local.cmd)
 
-The published page asks a Cloudflare Worker to turn speech into text and text
-into a job. Here faster-whisper and gemma3:4b in Ollama answer instead, with the
-Worker's own prompt. Needs demo/requirements-local.txt and a built page
+The published page asks a Cloudflare Worker to turn speech into text, text into
+a job, and gardening questions into answers. Here faster-whisper and gemma3:4b in
+Ollama do that instead, with the Worker's own prompts. Needs demo/requirements-local.txt and a built page
 (``npm run build`` in demo/web).
 """
 
@@ -21,11 +21,12 @@ import webbrowser
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Callable, Dict
+from typing import Callable, Dict, Optional
 
 DEMO = Path(__file__).resolve().parents[1]
 DIST = DEMO / "web" / "dist"
 PROMPT = DEMO / "worker" / "src" / "prompt.gen.json"
+ANSWER_PROMPT = DEMO / "worker" / "src" / "answer.json"
 PORT = 4175
 MODEL = "gemma3:4b"
 OLLAMA = "http://localhost:11434/api/chat"
@@ -55,10 +56,21 @@ def listener() -> Callable[[bytes], str]:
 def ask_ollama(text: str, keep: str = "2h", model: str = MODEL) -> str:
     """The job in ``text``, as the model wrote it. ``keep`` is how long the
     model stays loaded: loading takes longer than the page waits for an answer."""
-    prompt = json.loads(PROMPT.read_text(encoding="utf8"))["prompt"]
-    body = {"model": model, "stream": False, "format": "json", "keep_alive": keep,
-            "options": {"temperature": 0.1, "num_predict": 400, "num_ctx": WINDOW},
-            "messages": [{"role": "system", "content": prompt}, {"role": "user", "content": text}]}
+    return _chat(PROMPT, [{"role": "user", "content": text}], keep, model, 0.1, 400, format="json")
+
+
+def answer_question(text: str, before: Optional[dict] = None, keep: str = "2h", model: str = MODEL) -> str:
+    """A gardening question's answer. ``before`` is the last {question, answer}."""
+    earlier = [{"role": "user", "content": before["question"]},
+               {"role": "assistant", "content": before["answer"]}] if before else []
+    return _chat(ANSWER_PROMPT, [*earlier, {"role": "user", "content": text}], keep, model, 0.2, 180).strip()
+
+
+def _chat(prompt: Path, messages: list, keep: str, model: str, temperature: float, longest: int, **more) -> str:
+    system = {"role": "system", "content": json.loads(prompt.read_text(encoding="utf8"))["prompt"]}
+    body = {"model": model, "stream": False, "keep_alive": keep, **more,
+            "options": {"temperature": temperature, "num_predict": longest, "num_ctx": WINDOW},
+            "messages": [system, *messages]}
     request = urllib.request.Request(OLLAMA, json.dumps(body).encode(), {"Content-Type": "application/json"})
     with urllib.request.urlopen(request, timeout=180) as reply:
         return json.load(reply)["message"]["content"]
@@ -68,8 +80,13 @@ def classify(body: bytes) -> str:
     return ask_ollama(json.loads(body)["text"])
 
 
+def answer(body: bytes) -> str:
+    asked = json.loads(body)
+    return answer_question(asked["text"], asked.get("before"))
+
+
 class Page(SimpleHTTPRequestHandler):
-    """The built page, and the Worker's two calls."""
+    """The built page, and the Worker's calls."""
 
     protocol_version = "HTTP/1.1"
     extensions_map = {**SimpleHTTPRequestHandler.extensions_map, ".js": "text/javascript", ".mjs": "text/javascript",
@@ -133,7 +150,7 @@ def main() -> int:
         print(f"Port {PORT} is in use. The demo may already be running: http://localhost:{PORT}")
         return 1
     print("Loading speech to text...", flush=True)
-    answers.update({"/api/transcribe": listener(), "/api/classify": classify})
+    answers.update({"/api/transcribe": listener(), "/api/classify": classify, "/api/answer": answer})
     print(f"Loading {MODEL} (up to a minute the first time)...", flush=True)
     try:
         ask_ollama("turn on the lights")

@@ -144,6 +144,7 @@ test("how the garden is doing is answered without the AI", async ({ page }) => {
   await openMine(page);
   await say(page, "How is my garden doing?");
   await expect(page.locator(".talk p").last()).toContainText(/Day 1, and it's \w+\. .* need water\. .*There are 2 weeds\./);
+  await expect(page.locator(".chose")).toBeHidden(); // no AI chose this
 });
 
 test("the weeds can be cleared on day 1", async ({ page }) => {

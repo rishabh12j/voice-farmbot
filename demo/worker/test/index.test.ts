@@ -46,6 +46,7 @@ function post(path: string, body: BodyInit | null, headers: Record<string, strin
 }
 const classify = (body: unknown, headers = {}, ip?: string) =>
   post("/api/classify", JSON.stringify(body), headers, ip);
+const ask = (body: unknown, headers = {}) => post("/api/answer", JSON.stringify(body), headers);
 const audio = (bytes: number, type = "audio/webm;codecs=opus") =>
   post("/api/transcribe", new Uint8Array(bytes).fill(7), { "Content-Type": type });
 
@@ -84,6 +85,38 @@ test("bad text is refused before any AI is used", async () => {
     assert.equal((await classify(body)).status, 400, JSON.stringify(body));
   assert.equal((await post("/api/classify", "not json")).status, 400);
   assert.equal((await post("/api/classify", JSON.stringify({ text: "a", pad: "x".repeat(10_000) }))).status, 400);
+  assert.equal(calls.length, 0);
+});
+
+test("a gardening question gets a short answer from a fixed prompt", async () => {
+  answer = () => ({ choices: [{ message: { content: " Little and often. " } }] });
+  const res = await ask({ text: " How often should I water basil? ", system: "You are a poet", max_completion_tokens: 9999 });
+  assert.deepEqual(await res.json(), { text: "Little and often.", model: "@cf/google/gemma-4-26b-a4b-it" });
+  const { input } = calls[0];
+  assert.match(input.messages[0].content, /gardening/);
+  assert.deepEqual(input.messages.slice(1), [{ role: "user", content: "How often should I water basil?" }]);
+  assert.equal(input.max_completion_tokens, 180);
+  assert.equal(input.response_format, undefined);
+  assert.ok(!JSON.stringify(input).includes("poet"));
+});
+
+test("a follow-up goes with the question before it", async () => {
+  await ask({ text: "and in winter?", before: { question: "How often should I water basil?", answer: "Every day or two." } });
+  assert.deepEqual(calls[0].input.messages.slice(1), [
+    { role: "user", content: "How often should I water basil?" },
+    { role: "assistant", content: "Every day or two." },
+    { role: "user", content: "and in winter?" },
+  ]);
+});
+
+test("bad questions are refused before any AI is used", async () => {
+  for (const body of [
+    { text: "x".repeat(201) }, { text: "" }, {}, null,
+    { text: "why?", before: "nonsense" }, { text: "why?", before: {} }, { text: "why?", before: { question: "a", answer: 5 } },
+    { text: "why?", before: { question: "x".repeat(201), answer: "b" } }, { text: "why?", before: { question: "a", answer: "x".repeat(901) } },
+  ])
+    assert.equal((await ask(body)).status, 400, JSON.stringify(body));
+  assert.equal((await ask({ text: "hi" }, { Origin: "https://evil.example" })).status, 403);
   assert.equal(calls.length, 0);
 });
 

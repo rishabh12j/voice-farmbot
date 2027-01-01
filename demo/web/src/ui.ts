@@ -116,12 +116,13 @@ let shown: { name: string; item: HTMLLIElement | null }[] = [];
 let lastShown: HTMLLIElement | null = null; // so scrolling back isn't undone until the next step
 
 /** What the page is waiting for, other than the robot. */
-export type Waiting = "opening" | "listening" | "reading" | "thinking" | "moving" | null;
+export type Waiting = "opening" | "listening" | "reading" | "thinking" | "answering" | "moving" | null;
 const WAITING = {
   opening: "Your browser may ask to use the microphone.",
   listening: "Listening… Press Done to finish.",
   reading: "Working out what you said…",
   thinking: "Working out what you mean…",
+  answering: "Thinking about your question…",
   moving: "Getting the garden ready…",
 };
 
@@ -133,7 +134,7 @@ export function showNotice(visible: boolean) {
 export const showAloud = (on: boolean) => $(".aloud").setAttribute("aria-pressed", String(on));
 
 export function showState(state: State, waiting: Waiting) {
-  const talking = waiting && waiting !== "thinking" && waiting !== "moving" ? waiting : "";
+  const talking = waiting === "opening" || waiting === "listening" || waiting === "reading" ? waiting : "";
   if (speakButton.dataset.stage !== talking) {
     speakButton.dataset.stage = talking;
     speakButton.querySelector("span")!.textContent = !talking ? "Speak" : talking === "listening" ? "Done" : "Cancel";

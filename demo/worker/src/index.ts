@@ -1,6 +1,6 @@
 /**
- * The demo's only server code: speech to text, and one fixed classification
- * prompt. The visitor's browser does everything else.
+ * The demo's only server code: speech to text, and two fixed prompts: one picks
+ * a job, the other answers a gardening question. The visitor's browser does everything else.
  *
  * The page sends only what the visitor said. The prompt, model and limits are
  * set here, so this can't be used as a general-purpose AI. Nothing a visitor
@@ -8,6 +8,7 @@
  */
 import { Buffer } from "node:buffer";
 
+import helper from "./answer.json" with { type: "json" };
 import classifier from "./prompt.gen.json" with { type: "json" };
 
 export interface Env {
@@ -15,14 +16,16 @@ export interface Env {
   LIMITER: RateLimit;
 }
 
-const CLASSIFIER = "@cf/google/gemma-4-26b-a4b-it";
+const MODEL = "@cf/google/gemma-4-26b-a4b-it";
 const TRANSCRIBER = "@cf/openai/whisper-large-v3-turbo";
 const MAX_TEXT_CHARS = 200;
-const MAX_TEXT_BODY = 4096;
+const MAX_ANSWER_CHARS = 900;
+const MAX_TEXT_BODY = 8192;
 const MAX_AUDIO_BYTES = 1024 * 1024;
 
 const ROUTES: Record<string, (request: Request, env: Env) => Promise<Response>> = {
   "/api/classify": classify,
+  "/api/answer": answer,
   "/api/transcribe": transcribe,
 };
 
@@ -41,22 +44,39 @@ export default {
 
 async function classify(request: Request, env: Env): Promise<Response> {
   const body = await readBody(request, MAX_TEXT_BODY);
-  const text = body && spokenText(body);
+  const text = body && words(parse(body)?.text, MAX_TEXT_CHARS);
   if (!text) return fail(400, "bad_text");
+  return chat(env, [
+    { role: "system", content: classifier.prompt },
+    { role: "user", content: text },
+  ], { max_completion_tokens: 400, temperature: 0.1, response_format: { type: "json_object" } });
+}
+
+/** A gardening question, and the one before it so "and in winter?" makes sense.
+ * The page only ever shows the answer. */
+async function answer(request: Request, env: Env): Promise<Response> {
+  const body = await readBody(request, MAX_TEXT_BODY);
+  const asked = body && parse(body);
+  const text = words(asked?.text, MAX_TEXT_CHARS);
+  if (!text) return fail(400, "bad_text");
+  const messages = [{ role: "system", content: helper.prompt }];
+  if (asked.before !== undefined) {
+    const question = words(asked.before?.question, MAX_TEXT_CHARS);
+    const answered = words(asked.before?.answer, MAX_ANSWER_CHARS);
+    if (!question || !answered) return fail(400, "bad_text");
+    messages.push({ role: "user", content: question }, { role: "assistant", content: answered });
+  }
+  return chat(env, [...messages, { role: "user", content: text }], { max_completion_tokens: 180, temperature: 0.2 });
+}
+
+function chat(env: Env, messages: { role: string; content: string }[], settings: object): Promise<Response> {
   return askAI(async () => {
-    const reply: any = await env.AI.run(CLASSIFIER as any, {
-      messages: [
-        { role: "system", content: classifier.prompt },
-        { role: "user", content: text },
-      ],
-      max_completion_tokens: 400,
-      temperature: 0.1,
-      response_format: { type: "json_object" },
-      chat_template_kwargs: { enable_thinking: false },
+    const reply: any = await env.AI.run(MODEL as any, {
+      messages, ...settings, chat_template_kwargs: { enable_thinking: false },
     } as any);
     const content = reply?.choices?.[0]?.message?.content;
-    if (typeof content !== "string" || !content) throw new Error("empty reply");
-    return { text: content, model: CLASSIFIER };
+    if (typeof content !== "string" || !content.trim()) throw new Error("empty reply");
+    return { text: content.trim(), model: MODEL };
   });
 }
 
@@ -87,15 +107,18 @@ async function askAI(ask: () => Promise<object>): Promise<Response> {
   }
 }
 
-function spokenText(body: Uint8Array): string | null {
+function parse(body: Uint8Array): any {
   try {
-    const text = JSON.parse(new TextDecoder().decode(body))?.text;
-    if (typeof text !== "string") return null;
-    const trimmed = text.trim();
-    return trimmed.length <= MAX_TEXT_CHARS ? trimmed : null;
+    return JSON.parse(new TextDecoder().decode(body));
   } catch {
     return null;
   }
+}
+
+/** Trimmed text, or null if it isn't text, is empty or is too long. */
+function words(text: unknown, most: number): string | null {
+  const trimmed = typeof text === "string" ? text.trim() : "";
+  return trimmed && trimmed.length <= most ? trimmed : null;
 }
 
 /** The body, or null as soon as it passes ``limit`` bytes. */

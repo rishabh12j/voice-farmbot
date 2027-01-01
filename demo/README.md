@@ -13,11 +13,22 @@ AI's replies are the files in `src/`, unchanged, run by Python in the browser
 ([Pyodide](https://pyodide.org)). The robot moves in the
 [MuJoCo](https://mujoco.org) physics engine.
 
+| Ask for | What happens |
+|---|---|
+| "Water the dry ones", "check the moisture" | Nozzle and soil probe, plant by plant. |
+| "Sow three basil", "clear the weeds" | Seeder and weeder. My garden only, because they change it. |
+| "Take a photo of the tomatoes", "show me the whole bed" | A picture drawn from the 3D scene. |
+| "How is my garden doing?" | Fixed code answers, from the garden itself. |
+| "How often should I water basil?" | A second AI call answers in words. Those words are only ever shown and read out. They can't start, change or stop a job. |
+
+The rotating weeder can be fetched, but the project has no job for it. Making a
+map of a new bed isn't in the demo.
+
 **What is not.** Water, soil, growth, weather and weeds follow invented rules
 (the numbers are at the top of `season.py` and `garden.py`). The game tells the
 robot where the weeds are; the real one has to find them with its camera. The
-weeding depth and the soil-probe depth fit this drawn soil only, and must be
-measured on a real bed. Nothing here is a research result.
+weeding, sowing and soil-probe depths, and the seed tray's place, fit this drawn
+bed only, and must be measured on a real one. Nothing here is a research result.
 
 ## Run it on your computer
 
@@ -42,7 +53,7 @@ on the computer.
 |---|---|
 | `py/growmate_demo/` | The virtual robot (`robot.py`), the scene (`scene.py`), a visitor's session (`session.py`), and My garden: the bed (`garden.py`), its days (`season.py`) and playing it (`play.py`). |
 | `web/` | The page: TypeScript, three.js, Vite. |
-| `worker/` | The Cloudflare Worker that turns speech into text, and text into one of a fixed list of jobs. |
+| `worker/` | The Cloudflare Worker that turns speech into text, text into one of a fixed list of jobs, and gardening questions into short answers. |
 | `plants/`, `farmbot_parts/` | The 3D models. Each has its own README, with sources and licences. |
 | `tools/` | Building, running on your own computer, and testing gardens. |
 
@@ -52,9 +63,9 @@ After changing Python, the map or a model, run `build_assets.py` again. It write
 ## Test it
 
 ```bash
-venv-demo/Scripts/python demo/tests/run_all.py          # robot, scene, garden rules: under a minute
+venv-demo/Scripts/python demo/tests/run_all.py          # robot, scene, garden rules: a few minutes
 (cd demo/worker && npm install && npm test)
-(cd demo/web && npm run test:e2e)                       # the page, in a real browser: about 6 minutes
+(cd demo/web && npm run test:e2e)                       # the page, in a real browser: about 8 minutes
 ```
 
 The browser tests need a full Chromium: run `npx playwright install chromium`,
@@ -94,6 +105,9 @@ cd demo/worker
 npx wrangler login
 npx wrangler deploy
 ```
+
+A new Cloudflare account has to pick its `workers.dev` address first, on the
+Workers page of its dashboard.
 
 Build the page first. `npx wrangler deploy` makes it public. There are no keys in
 the repo or in the page. The Worker allows each visitor 20 requests a minute. When

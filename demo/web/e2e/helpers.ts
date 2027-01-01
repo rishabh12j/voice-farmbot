@@ -9,8 +9,8 @@ const plain = (text: string) => text.toLowerCase().replace(/[^a-z ]/g, "");
 const replies = new Map([...recorded.examples, ...recorded.garden].map((e) => [plain(e.text), e.reply]));
 
 /** One of the AI's replies: a job and what it is for. */
-export const job = (action: string, target: string | null = null, response = "Right away.") =>
-  JSON.stringify({ intents: [{ action, target, question: null, response }] });
+export const job = (action: string, target: string | null = null, response = "Right away.", question: string | null = null) =>
+  JSON.stringify({ intents: [{ action, target, question, response }] });
 
 /** Stand in for the Worker. Anything it has no reply for gets a polite no. */
 export async function stubAI(page: Page, more: Record<string, string> = {}) {
@@ -21,6 +21,16 @@ export async function stubAI(page: Page, more: Record<string, string> = {}) {
       JSON.stringify({ intents: [{ action: "general_question", target: null, question: null, response: "Pardon?" }] });
     await route.fulfill({ json: { text: reply, model: "stub" } });
   });
+}
+
+/** Stand in for the gardening helper. Returns what it was asked. */
+export async function stubHelper(page: Page, answers: string[]) {
+  const asked: { text: string; before?: { question: string; answer: string } }[] = [];
+  await page.route("**/api/answer", async (route) => {
+    asked.push(route.request().postDataJSON());
+    await route.fulfill({ json: { text: answers[Math.min(asked.length, answers.length) - 1] } });
+  });
+  return asked;
 }
 
 export async function open(page: Page) {

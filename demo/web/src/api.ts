@@ -20,6 +20,17 @@ export const explainUnheard = (err: unknown) =>
 /** What the AI makes of `text`, as it wrote it. */
 export const classify = (text: string) => post("/api/classify", "application/json", JSON.stringify({ text }));
 
+export const explainUnanswered = (err: unknown) =>
+  tooFast(err) ? TOO_FAST
+  : "I can't answer questions right now. The free limit for today may be used up. I can still look after the bed.";
+
+export interface Asked {
+  question: string;
+  answer: string;
+}
+/** The helper's answer to a gardening question. `before`: the last one, so "and in winter?" makes sense. */
+export const answer = (text: string, before?: Asked) => post("/api/answer", "application/json", JSON.stringify({ text, before }));
+
 /** The words in a recording; empty if there were none. */
 export const transcribe = (clip: Blob) => post("/api/transcribe", clip.type, clip);
 

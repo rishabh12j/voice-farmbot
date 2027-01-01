@@ -52,9 +52,11 @@ _HAS_A_MAP = ("This bed already has a map, so I don't need to make one. "
               "Try asking for a photo, or a picture of the whole bed.")
 _GO_THERE = ("Seeds and weeds are for My garden, where things grow. "
              "Shall I open it and do that there?")
-_NO_QUESTIONS = ("I can't answer gardening questions in this demo. "
-                 "I can water plants, check their soil, and move around the bed.")
+_NO_ANSWER = "I can't answer questions right now, but I can still look after the bed."
 _LONGEST_REPLY = 300
+_LONGEST_ANSWER = 900
+# Starts of questions, for when the AI notes none. "and in winter?" is one too.
+_ASKS = re.compile(r"(?:and |but |so |ok |okay )*(?:what|when|where|which|who|why|how|can|could|should|would|is|are|do|does|will|tell me)\b", re.I)
 
 # "How is my garden doing?" and the like, when nothing else is asked. Anything
 # this doesn't know goes to the AI.
@@ -68,6 +70,11 @@ _CARE = re.compile("|".join((
     r"(?:does|do) (?:anything|any plants|any of (?:my|the) plants) need (?:water(?:ing)?|picking|harvesting|doing)",
     r"what (?:should|can) i do(?: next)?",
 )))
+# Asking how or when to do something isn't asking for it to be done.
+_HOW_TO = re.compile(r"(?:how (?:do|can|should|would|does|often|deep|far|long|many|much (?:water |\w+ )?(?:do|does|should))\b"
+                     r"|why\b|when (?:should|can|do|does|is|are)\b|should (?:i|we)\b|is it\b|tell me about\b"
+                     r"|what (?:should|can|do|does|grows|causes|is|s|are)\b)")
+_WEEDS = re.compile(r"weed|nettle|dandelion|thistle|\bdocks?\b", re.I)
 _CHATTER = re.compile(r"^(?:(?:hey|hi|hello|ok|okay|so|robot|growmate|please) )+"
                       r"|(?: (?:please|today|now|right now|this morning|at the moment|robot|growmate))+$")
 _SAME_FOR_MANY = {"basil", "spearmint"}     # "2 basil", not "2 basils"
@@ -120,8 +127,23 @@ class DemoSession:
             return _say(self.care_report())
         return {"kind": "needs_ai"}
 
-    def run(self, text: str, model_text: str, confirmed: bool = False) -> dict:
-        """Act on the AI's reply to ``text``."""
+    def question(self, text: str, model_text: str) -> Optional[str]:
+        """The gardening question in ``text``, if the AI found one, for the
+        helper to answer. ``run`` then gets the answer."""
+        items = self._read_reply(text, model_text) or []
+        for i in items:
+            if i["action"] != "general_question":
+                continue
+            if len(items) == 1:     # their own words; what the AI noted may have lost something
+                asks = i.get("question") or text.rstrip().endswith("?") or _ASKS.match(text.strip())
+                return text.strip() if asks else None
+            if isinstance(i.get("question"), str) and i["question"].strip():
+                return i["question"].strip()
+        return None
+
+    def run(self, text: str, model_text: str, confirmed: bool = False, answer: Optional[str] = None) -> dict:
+        """Act on the AI's reply to ``text``. ``answer`` is the helper's, to the
+        question in it: only ever something to say."""
         if self._task.estop_requested():
             return {"kind": "stopped_latched",
                     "say": "The robot is stopped. Press reset before sending another command."}
@@ -132,6 +154,9 @@ class DemoSession:
         understood = [{"action": i["action"],
                        "target": i["target"] if isinstance(i.get("target"), str) else None}
                       for i in items]
+        if self.question(text, model_text):
+            asked = next(i for i in items if i["action"] == "general_question" and (i.get("question") or len(items) == 1))
+            asked["response"] = _as_speech(answer) or _NO_ANSWER
         return {**self._act(text, items, confirmed), "understood": understood}
 
     def _act(self, text: str, items: List[dict], confirmed: bool) -> dict:
@@ -194,6 +219,10 @@ class DemoSession:
         else:
             items = [parsed] if "action" in parsed else None
 
+        if items and len(items) == 1 and _HOW_TO.match(_CHATTER.sub("", " ".join(_words(text)))):
+            items = [{"action": "general_question", "question": text.strip(), "response": ""}]
+        if items and all(i.get("action") in ("scan_weeds", "clear_weeds") for i in items) and not _WEEDS.search(text):
+            items = [{"action": "general_question", "question": text.strip(), "response": ""}]     # pests, usually
         for i in items or []:
             if not isinstance(i.get("action"), str) or i["action"] not in AICore.ACTIONS:
                 i["action"] = "general_question"
@@ -201,8 +230,6 @@ class DemoSession:
             i["response"] = (reply.strip()[:_LONGEST_REPLY] if isinstance(reply, str) else "") or (
                 "I wasn't sure what to do with that. Could you rephrase?"
                 if i["action"] == "general_question" else "Done.")
-            if i["action"] == "general_question" and i.get("question"):
-                i["response"] = _NO_QUESTIONS   # "Let me look that up" would be a lie
             if i["action"] in ("scan_bed", "find_plants", "photo") and _TO_SEE & set(_words(text)):
                 # It often takes "show me the bed" for making a map of it.
                 i["action"] = "panorama" if not i.get("target") and _ALL_OF_IT & set(_words(text)) else "photo"
@@ -406,6 +433,11 @@ class _Tell(Respond):
     def update(self):
         self._message = self._what()
         return super().update()
+
+
+def _as_speech(answer: Optional[str]) -> str:
+    """The helper's words without any marks meant for a page."""
+    return " ".join(re.sub(r"[*`#]+|^\s*[-•]\s+", "", answer or "", flags=re.M).split())[:_LONGEST_ANSWER]
 
 
 def _called(name: str) -> str:

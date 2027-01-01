@@ -112,7 +112,10 @@ export class Brain {
   }
 
   hear = (text: string): Answer => this.call("hear", text);
-  run = (text: string, reply: string, confirmed = false): Answer => this.call("run", text, reply, confirmed);
+  /** The gardening question in what was said, for the helper to answer, or null. */
+  question = (text: string, reply: string): string | null => this.call("question", text, reply);
+  /** `answer`: the helper's, to that question. It is only ever said. */
+  run = (text: string, reply: string, confirmed = false, answer = ""): Answer => this.call("run", text, reply, confirmed, answer);
   state = (): State => this.call("state");
   stop = () => void this.call("stop");
   reset = () => void this.call("reset");

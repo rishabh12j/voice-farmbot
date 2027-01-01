@@ -1,7 +1,7 @@
 import "@fontsource-variable/atkinson-hyperlegible-next/wght.css";
 import "./style.css";
 
-import { classify, explain, explainUnheard, transcribe } from "./api.ts";
+import { type Asked as Before, answer as askHelper, classify, explain, explainUnanswered, explainUnheard, transcribe } from "./api.ts";
 import { type Answer, type Brain, type Done, Python, type State } from "./brain.ts";
 import { Builder } from "./builder.ts";
 import * as keep from "./keep.ts";
@@ -16,7 +16,8 @@ import { World } from "./world.ts";
 const GEN = `${import.meta.env.BASE_URL}gen/`;
 const LONGEST_FRAME_S = 0.1; // a slow frame slows the garden; it never leaps
 const REFRESH_MS = 100;
-const MAX_CHARS = 200; // the Worker's limit
+const MAX_CHARS = 200; // the Worker's limits
+const MAX_ANSWER_CHARS = 900;
 
 // The whole of what was said has to mean yes: "yes, but only the dry ones" is a new request.
 const YES = /^(yes|yeah|yep|yup|sure|ok|okay|go ahead|do it|please do)([\s,.!]+(yes|please|sure|thanks|thank you|go ahead|do it|water (them|it)( all)?))*[\s.!]*$/i;
@@ -27,6 +28,7 @@ const plain = (text: string) => text.toLowerCase().replace(/[^a-z ]/g, "");
 interface Example {
   text: string;
   reply: string;
+  answer?: string; // the helper's, if it's a question
 }
 
 let recorded: { model: string; examples: Example[]; garden: Example[] };
@@ -38,10 +40,12 @@ let state: State | null = null;
 let rate = 1;
 let pace = "demo";
 /** What the visitor said and the AI's reply; `recordedFrom` is the model, if the reply is a recorded one. */
-type Asked = { text: string; reply: string; recordedFrom?: string; inMine?: boolean }; // inMine: it has to happen in My garden
+type Asked = { text: string; reply: string; answer?: string; recordedFrom?: string; inMine?: boolean }; // inMine: it has to happen in My garden
 let pending: Asked | null = null;
 let turn = 0; // goes up when a question to the AI is asked, or no longer matters
 let thinking = false;
+let answering = false; // it was a question, so the helper is thinking too
+let before: Before | undefined; // the last question, and its answer
 let announced = false;
 /** While the microphone is in use, or a clip is being turned into text. */
 interface Talk {
@@ -76,6 +80,7 @@ async function ask(text: string) {
   const wasRunning = brain.state().running;
   const heard = brain.hear(text);
   if (heard.kind !== "needs_ai") {
+    ui.showChoice(undefined);
     if (!(heard.kind === "stopped" && wasRunning)) show(heard); // the job's own ending says it
     return refresh();
   }
@@ -84,21 +89,37 @@ async function ask(text: string) {
   if (text.length > MAX_CHARS) return reply("That was a lot at once. Try one short command.");
 
   const mine = ++turn;
-  thinking = true;
+  [thinking, answering] = [true, false];
   refresh();
+  let heardAs: string | undefined;
   let answer: string | undefined;
   let problem = "";
+  const example = [...recorded.examples, ...recorded.garden].find((e) => plain(e.text) === plain(text));
   try {
-    answer = await classify(text);
+    heardAs = await classify(text);
   } catch (err) {
     console.warn(err);
     problem = explain(err);
-    answer = [...recorded.examples, ...recorded.garden].find((e) => plain(e.text) === plain(text))?.reply;
+    heardAs = example?.reply;
   }
   if (mine !== turn) return; // stopped, or asked something else, meanwhile
-  thinking = false;
-  if (answer === undefined) reply(problem);
-  else show(brain.run(text, answer), { text, reply: answer, recordedFrom: problem ? recorded.model : undefined });
+  const question = heardAs === undefined ? null : brain.question(text, heardAs)?.slice(0, MAX_CHARS);
+  if (question) {
+    answering = true;
+    refresh();
+    try {
+      answer = await askHelper(question, before);
+      before = answer.trim() ? { question, answer: answer.slice(0, MAX_ANSWER_CHARS) } : undefined;
+    } catch (err) {
+      console.warn(err);
+      if (example?.answer) problem ||= explain(err);
+      answer = example?.answer ?? explainUnanswered(err);
+    }
+    if (mine !== turn) return;
+  }
+  thinking = answering = false;
+  if (heardAs === undefined) reply(problem);
+  else show(brain.run(text, heardAs, false, answer), { text, reply: heardAs, answer, recordedFrom: problem ? recorded.model : undefined });
   refresh();
 }
 
@@ -116,7 +137,7 @@ function confirm(yes: boolean) {
   dropQuestion();
   if (!asked || !brain) return;
   if (yes && asked.inMine) return void takeAlong(asked);
-  if (yes) show(brain.run(asked.text, asked.reply, true), asked);
+  if (yes) show(brain.run(asked.text, asked.reply, true, asked.answer), asked);
   else reply("Okay, I won't.");
   refresh();
 }
@@ -126,7 +147,7 @@ async function takeAlong(asked: Asked) {
   await enter("mine");
   if (place !== "mine" || !brain) return; // it didn't load, and that has been said
   ui.addLine("you", asked.text);
-  show(brain.run(asked.text, asked.reply), asked);
+  show(brain.run(asked.text, asked.reply, false, asked.answer), asked);
   refresh();
 }
 
@@ -138,7 +159,7 @@ function dropQuestion() {
 function stop() {
   if (!brain) return;
   turn++;
-  thinking = false;
+  thinking = answering = false;
   cancelTalk();
   hush();
   dropQuestion();
@@ -235,7 +256,7 @@ function refresh() {
   if (state.my && state.my.day !== savedDay) save(); // a new morning
   view?.tend(state);
   plot.show(state);
-  ui.showState(state, moving ? "moving" : mic?.stage ?? (thinking ? "thinking" : null));
+  ui.showState(state, moving ? "moving" : mic?.stage ?? (answering ? "answering" : thinking ? "thinking" : null));
 }
 
 // ---- Which garden ----
@@ -377,7 +398,8 @@ async function answerShared(open: boolean) {
 /** Drop everything that belongs to the garden we're in. */
 function leave() {
   turn++;
-  thinking = false;
+  thinking = answering = false;
+  before = undefined;
   cancelTalk();
   hush();
   dropQuestion();
