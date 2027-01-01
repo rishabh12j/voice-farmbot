@@ -317,9 +317,9 @@ function setBuilding(on: boolean) {
   refresh();
 }
 
-// ---- Links ----
+// ---- Links and files ----
 
-let shared = ""; // a garden someone sent, until the visitor decides
+let shared = ""; // a garden from a link or a file, until the visitor decides
 
 async function openLink() {
   const garden = await keep.fromLink();
@@ -329,10 +329,18 @@ async function openLink() {
     reply("That link doesn't have a garden I can open. It may have been cut short.");
   } else if (kept) {
     shared = garden;
-    plot.askShared(true);
-    ui.$(".shared").scrollIntoView({ block: "nearest" });
+    plot.askShared(true, "Someone shared a garden with you.");
   } else await enter("mine", garden);
   return true;
+}
+
+async function openFile(file: File): Promise<string> {
+  const garden = await keep.fromFile(file);
+  const checked = python!.check(garden);
+  if (!checked.ok) return checked.why;
+  shared = garden;
+  plot.askShared(true, `${file.name} holds a garden.`);
+  return "";
 }
 
 async function answerShared(open: boolean) {
@@ -459,6 +467,8 @@ function connect() {
     resized: (length, width) => brain!.resized(length, width),
     open: (garden) => void enter("mine", garden),
     link: () => keep.toLink(brain!.share()),
+    toFile: () => keep.toFile(brain!.save(), `my-garden-day-${brain!.state().my!.day}.json`),
+    fromFile: openFile,
     mark: (index) => view?.mark(index),
   });
   ui.showExamples(recorded.examples.map((e) => e.text), ask);

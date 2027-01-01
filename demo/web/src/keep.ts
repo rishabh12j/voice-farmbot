@@ -1,4 +1,4 @@
-/** The visitor's garden, kept in their own browser, and links that carry one. */
+/** The visitor's garden, kept in their own browser, and links and files that carry one. */
 
 const GARDEN = "growmate.garden.v1";
 const PLACE = "growmate.place";
@@ -27,6 +27,16 @@ export const savedGarden = () => read(GARDEN);
 export const saveGarden = (garden: string) => write(GARDEN, garden);
 export const lastPlace = () => read(PLACE);
 export const savePlace = (place: string) => void write(PLACE, place);
+
+/** Save the garden in the visitor's downloads. */
+export function toFile(garden: string, name: string) {
+  const link = Object.assign(document.createElement("a"), { download: name, href: URL.createObjectURL(new Blob([garden], { type: "application/json" })) });
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000); // the browser needs it until the download has begun
+}
+
+/** What a file holds: "" if it's too big to be a garden. */
+export const fromFile = async (file: File) => (file.size > LONGEST_GARDEN ? "" : file.text().catch(() => ""));
 
 /** A link to this page that holds the whole garden. */
 export async function toLink(garden: string): Promise<string> {

@@ -18,6 +18,10 @@ export interface Actions {
   open(garden: string): void;
   /** A link that holds this garden. */
   link(): Promise<string>;
+  /** Save everything to a file. */
+  toFile(): void;
+  /** Open a file, after asking. Returns what's wrong with it, or "". */
+  fromFile(file: File): Promise<string>;
   /** Show which plant the card is about. */
   mark(index: number | null): void;
 }
@@ -108,6 +112,17 @@ function connectBuild() {
     put($(".plot-note"), copied ? "Copied. Paste it wherever you like." : "Copy the link from the box.");
     if (!copied) box.select();
   });
+  $(".to-file").addEventListener("click", () => {
+    actions.toFile();
+    put($(".plot-note"), "Saved with your downloads.");
+  });
+  const file = $<HTMLInputElement>(".file");
+  $(".from-file").addEventListener("click", () => file.click());
+  file.addEventListener("change", async () => {
+    const chosen = file.files?.[0];
+    if (chosen) put($(".plot-note"), await actions.fromFile(chosen));
+    file.value = ""; // so the same one can be chosen again
+  });
 }
 
 function resize() {
@@ -156,7 +171,13 @@ export function hint(text: string, bad = false) {
 export const nameOf = (index: number) => my?.plants[index]?.label ?? "plant";
 export const reach = () => my!.reach;
 export const showUnsaved = (unsaved: boolean) => void ($(".unsaved").hidden = !unsaved);
-export const askShared = (ask: boolean) => void ($(".shared").hidden = !ask);
+/** Ask whether a garden they were sent, or chose, should replace theirs. */
+export function askShared(ask: boolean, about = "") {
+  $(".shared").hidden = !ask;
+  if (!ask) return;
+  put($(".shared p"), `${about} Opening it replaces the garden you have.`);
+  $(".shared").scrollIntoView({ block: "nearest" });
+}
 
 /** Say why something couldn't be done, where it was asked. */
 function report(done: { ok: true } | { ok: false; why: string }): boolean {

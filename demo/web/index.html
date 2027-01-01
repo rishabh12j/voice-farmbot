@@ -70,7 +70,7 @@
         </header>
 
         <section class="shared" aria-label="A shared garden" hidden>
-          <p>Someone shared a garden with you. Opening it replaces the garden you have.</p>
+          <p></p>
           <div class="row">
             <button type="button" class="open-shared">Open it</button>
             <button type="button" class="keep-mine">Keep mine</button>
@@ -197,6 +197,13 @@
             <p class="soft">A link holds your plants and settings, and nothing about you. Whoever opens it starts on day 1.</p>
             <button type="button" class="copy-link">Copy a link</button>
             <label class="link" hidden>Link to this garden <input type="text" readonly /></label>
+            <h3>Keep a copy</h3>
+            <p class="soft">A file holds your garden exactly as it is today.</p>
+            <div class="row">
+              <button type="button" class="to-file">Save to a file</button>
+              <button type="button" class="from-file">Open a file</button>
+              <input type="file" class="file" accept=".json,application/json" aria-label="A garden file" hidden />
+            </div>
           </div>
           <p class="plot-note" role="status"></p>
           <p class="unsaved" hidden>This browser can't save your garden. It will be gone when you close the page.</p>
