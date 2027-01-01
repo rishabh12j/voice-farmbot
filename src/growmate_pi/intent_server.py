@@ -895,6 +895,8 @@ def build_app(
             # the 243 harness artifacts in the 2026-07-16 corpus run.
             "intent_active": _intent_running is not None,
             "position": _bridge.position(),
+            # Also true while AURA's own programs run (P_9, I_2), which no intent waits for.
+            "busy": _bridge.is_busy(),
             "tool": get_tool_state().current(),
         }
 

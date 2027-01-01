@@ -71,6 +71,7 @@ SCAN_MAX_Y_MM: Optional[float] = None
 
 # The most seeds of one kind sown in one go. Each takes its own trip to the tray.
 MOST_SEEDS = 6
+MOST_SEEDS_IN_ALL = 12       # in one request. At full travel 16 took the half hour a job may last
 
 
 def _seq(name: str, *children) -> py_trees.composites.Sequence:
@@ -872,7 +873,13 @@ def _tree_clear_weeds(bridge, garden, intent: Intent) -> py_trees.behaviour.Beha
 
 _HOW_MANY = {"zero": 0, "no": 0, "a": 1, "an": 1, "one": 1, "another": 1, "two": 2, "couple": 2,
              "pair": 2, "three": 3, "some": 3, "few": 3, "several": 3, "four": 4, "five": 5,
-             "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "dozen": 12}
+             "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12,
+             "thirteen": 13, "fourteen": 14, "fifteen": 15, "sixteen": 16, "seventeen": 17,
+             "eighteen": 18, "nineteen": 19, "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50,
+             "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90}
+_TIMES = {"dozen": 12, "hundred": 100, "thousand": 1000}
+# "basil in bed 4": where, not how many. The robot picks the spots itself.
+_WHERE = re.compile(r"\b(?:in|into|at|on|near|by|beside|next to)\b.*")
 _SOW_FILLERS = {"the", "my", "our", "of", "in", "more", "new", "extra", "please", "seed", "seeds",
                 "seedling", "seedlings", "plant", "plants"}
 
@@ -882,17 +889,23 @@ def sow_requests(target: Optional[str]) -> List[Tuple[int, str]]:
     ``[(3, "basil"), (3, "tomatoes")]``. Without a number it is one.
 
     The model hands over the whole phrase. Reading it is done here, so the
-    model's own output stays flat.
+    model's own output stays flat. Half a seed counts as none, so it asks.
     """
     requests = []
     for part in re.split(r",|&|\band\b|\bplus\b", (target or "").lower()):
         count, name = None, []
-        for word in re.findall(r"[a-z0-9_']+", part):
-            number = int(word) if word.isdigit() else _HOW_MANY.get(word)
+        for word in re.findall(r"\d+(?:\.\d+)?(?![a-z])|[a-z0-9_']+", _WHERE.sub("", part)):
+            if word in _TIMES:
+                count = (1 if count is None else count) * _TIMES[word]
+                continue
+            number = (int(word) if word.isdigit() else 0 if re.fullmatch(r"\d+\.\d+", word)
+                      else _HOW_MANY.get(word))
             if number is None and word not in _SOW_FILLERS:
                 name.append(word)
             elif number is not None and count in (None, 1):     # "a few", "a couple"
                 count = number
+            elif number is not None and count >= 20 and number < 10:        # "twenty five"
+                count += number
         if name:
             requests.append((1 if count is None else count, " ".join(name)))
     return requests
@@ -928,6 +941,26 @@ def free_spots(garden: GardenConfig, plants: List[Dict[str, Any]], weeds: List[D
     return spots
 
 
+class _Suction(PublishCmd):
+    """The seeder's suction. ``held`` is shared by one trip's on and off, so a
+    trip that is cut short (the whole job ran out of time) still lets go."""
+
+    def __init__(self, on: bool, held: Dict[str, bool], bridge, **how):
+        super().__init__(f"D_V_{int(on)}", bridge, **how)
+        self._on, self._held = on, held
+
+    def initialise(self):
+        super().initialise()
+        self._held["on"] = self._on
+
+    def terminate(self, new_status):
+        super().terminate(new_status)
+        cut_short = self._on and self._held.get("on") and new_status == py_trees.common.Status.INVALID
+        if cut_short and not self._task_state.estop_requested():
+            self._held["on"] = False
+            self._bridge.publish("D_V_0")
+
+
 def _sow_one(bridge, garden, kind: str, spot: Tuple[float, float], i: int,
              task_id: str) -> py_trees.behaviour.Behaviour:
     """Fetch one seed with the suction needle and leave it at ``spot``.
@@ -945,9 +978,11 @@ def _sow_one(bridge, garden, kind: str, spot: Tuple[float, float], i: int,
             _event_log.log(event_type="sown", plant_index=0, plant_name=kind,
                            payload={"source": "sow_seeds", "task_id": task_id, "x": x, "y": y})
 
+    held: Dict[str, bool] = {}
+
     def suction(on: bool) -> py_trees.behaviour.Behaviour:
-        return PublishCmd(f"D_V_{int(on)}", bridge, verify=True, timeout_s=PUMP_TIMEOUT_S,
-                          name=f"Suction{'On' if on else 'Off'}({i})")
+        return _Suction(on, held, bridge, verify=True, timeout_s=PUMP_TIMEOUT_S,
+                        name=f"Suction{'On' if on else 'Off'}({i})")
 
     # P_1 as in _tree_label_plants: spaces would split the name.
     add = (f"P_1 {x:.1f} {y:.1f} 0.0 50.0 30.0 2.0 100.0 "
@@ -970,7 +1005,7 @@ def _sow_one(bridge, garden, kind: str, spot: Tuple[float, float], i: int,
     let_go = _seq(
         f"LetGo({i})",
         CheckEstop(name=f"NotStopped({i})"),
-        PublishCmd("D_V_0", bridge, name=f"SuctionOff.after({i})"),
+        _Suction(False, held, bridge, name=f"SuctionOff.after({i})"),
         py_trees.behaviours.Failure(name=f"Gave up({i})"),
     )
     either = py_trees.composites.Selector(name=f"Seed({i})", memory=True)
@@ -1017,15 +1052,20 @@ def _tree_sow_seeds(bridge, garden, intent: Intent,
     planned = [] if planned is None else planned
     plants, weeds, work, notes = find_all_plants_in_garden(), find_weeds(), [], []
     for count, name in requests:
-        kind, wanted = garden.resolve_seed(name), min(count, MOST_SEEDS)
+        kind, wanted = garden.resolve_seed(name), min(count, MOST_SEEDS, MOST_SEEDS_IN_ALL - len(planned))
+        if wanted < min(count, MOST_SEEDS):
+            notes.append(f"{MOST_SEEDS_IN_ALL} is the most I sow in one go, so I "
+                         f"{'did fewer' if wanted else 'left out the'} {spoken(kind)}.")
         spots = free_spots(garden, [*plants, *planned], weeds, kind, wanted, settings.spacing_mm)
         planned.extend({"x": x, "y": y, "species": kind} for x, y in spots)
         work.extend((kind, spot) for spot in spots)
         if len(spots) < wanted:
             notes.append(f"There was only room for {len(spots)} {spoken(kind)}." if spots
                          else f"There was no room for the {spoken(kind)}.")
-        elif count > MOST_SEEDS:
+        elif count > MOST_SEEDS and wanted == MOST_SEEDS:
             notes.append(f"{MOST_SEEDS} is the most I sow in one go.")
+    if not work and len(planned) >= MOST_SEEDS_IN_ALL:
+        return answer("enough for one go", " ".join(notes))
     if not work:
         return answer("no room", "There's no room left in the bed for more seeds. "
                                  "Something would have to come out first.")

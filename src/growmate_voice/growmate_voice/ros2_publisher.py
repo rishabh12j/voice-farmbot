@@ -57,6 +57,7 @@ class ROS2Publisher:
         self._rclpy = None
         self._String = None
         self._reported: Dict[str, float] = {}   # axis -> mm, from the robot's R82 reports
+        self._busy = False                      # from the robot's /busy_state
         self._listening = False
         self._listener: Optional[threading.Thread] = None
         self.command_log: List[CommandRecord] = []
@@ -71,7 +72,7 @@ class ROS2Publisher:
         """Lazy-import rclpy and create a single node + publisher."""
         try:
             import rclpy
-            from std_msgs.msg import String
+            from std_msgs.msg import Bool, String
         except ImportError:
             print("[growmate_voice] rclpy unavailable — falling back to simulation mode")
             print("[growmate_voice] Source your ROS2 workspace and re-run to publish for real")
@@ -88,6 +89,7 @@ class ROS2Publisher:
             self._node = rclpy.create_node('growmate_voice_controller')
             self._publisher = self._node.create_publisher(String, self.topic, 10)
             self._node.create_subscription(String, "uart_receive", self._on_uart, 10)
+            self._node.create_subscription(Bool, "busy_state", self._on_busy, 10)
             self._listening = True
             self._listener = threading.Thread(target=self._listen, name="growmate_voice_listen", daemon=True)
             self._listener.start()
@@ -113,6 +115,13 @@ class ROS2Publisher:
                     self._reported[value[0].lower()] = float(value[1:])
             except ValueError:
                 continue
+
+    def _on_busy(self, msg) -> None:
+        self._busy = bool(msg.data)
+
+    def busy(self) -> bool:
+        """Is the robot doing something right now?"""
+        return self._busy
 
     def position(self) -> Optional[Dict[str, float]]:
         """Where the robot last said it was (mm), or None until it has said all three."""

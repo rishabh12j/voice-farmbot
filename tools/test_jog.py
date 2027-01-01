@@ -39,7 +39,7 @@ class FakePi:
     """Stands in for the intent server: says where the robot is, notes what it is sent."""
 
     def __init__(self, position, reply=None):
-        self.position, self.sent = position, []
+        self.position, self.sent, self.busy = position, [], False
         self.reply = reply or {"status": "success", "tts_text": "Done."}
         pi = self
 
@@ -53,7 +53,7 @@ class FakePi:
                 self.wfile.write(data)
 
             def do_GET(self):
-                self._send({"ok": True, "position": pi.position, "verify_enabled": True, "task": {}})
+                self._send({"ok": True, "position": pi.position, "verify_enabled": True, "task": {}, "busy": pi.busy})
 
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -81,7 +81,10 @@ class FakeRobot:
     ros2_enabled = True
 
     def __init__(self, position):
-        self._position, self.sent = position, []
+        self._position, self.sent, self.moving = position, [], False
+
+    def busy(self):
+        return self.moving
 
     def position(self):
         return self._position
@@ -134,6 +137,20 @@ def test_no_position_means_no_command():
             answer = jog(client, "x+")
         assert pi.sent == [] and not answer["ok"], answer
         assert "home" in answer["tts_text"].lower(), answer
+
+
+def test_a_moving_robot_is_not_jogged():
+    """Mid-move, "one step from here" would be a step from a place it is only passing."""
+    pi = FakePi({"x": 900.0, "y": 700.0, "z": -435.0})
+    pi.busy = True      # AURA's own soil sweep, say, which no intent is waiting for
+    with page(pi) as client:
+        answer = jog(client, "x+")
+    assert pi.sent == [] and not answer["ok"] and "moving" in answer["tts_text"], answer
+    robot = FakeRobot({"x": 900.0, "y": 700.0, "z": -200.0})
+    robot.moving = True
+    with page(robot=robot) as client:
+        answer = jog(client, "x+")
+    assert robot.sent == [] and not answer["ok"] and "moving" in answer["tts_text"], answer
 
 
 def test_a_server_that_is_gone_means_no_claim():
@@ -211,7 +228,7 @@ def test_the_ros_link_reads_the_robots_own_reports():
     rclpy.ok, rclpy.init, rclpy.create_node = lambda: True, lambda: None, lambda name: Node()
     rclpy.spin_once = lambda node, timeout_sec: time.sleep(timeout_sec)
     msgs = types.ModuleType("std_msgs.msg")
-    msgs.String = type("String", (), {"data": ""})
+    msgs.String, msgs.Bool = type("String", (), {"data": ""}), type("Bool", (), {"data": False})
     fakes = {"rclpy": rclpy, "std_msgs": types.ModuleType("std_msgs"), "std_msgs.msg": msgs}
     before = {name: sys.modules.get(name) for name in fakes}
     sys.modules.update(fakes)
@@ -225,6 +242,9 @@ def test_the_ros_link_reads_the_robots_own_reports():
         for line in ("R82 Z-3.2", "R41 P59 V512", "R82 Xoops", "", "R82 Y21"):
             say(line)
         assert robot.position() == {"x": 10.5, "y": 21.0, "z": -3.2}, robot.position()
+        for moving in (True, False):
+            heard["busy_state"](types.SimpleNamespace(data=moving))
+            assert robot.busy() is moving
         robot.shutdown()
     finally:
         for name, module in before.items():

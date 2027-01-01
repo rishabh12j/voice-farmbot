@@ -253,7 +253,7 @@ up, the gantry homed and a hand near the e-stop:
 server, which hears it from the firmware (R82 on `/uart_receive`), so it is right after
 a voice command too. After a Stop with a tool in the soil, reset and press "up": it goes
 straight up. If the robot hasn't reported a position since the server started, a jog is
-refused; send it home first. This has been tested in simulation, not yet on a robot, so
+refused; send it home first. A jog is also refused while the robot is moving. This has been tested in simulation, not yet on a robot, so
 make the first jog a small one.
 
 The same applies to the soil probe: until `soil.probe_z` is set (gh1's thresholds were
@@ -281,6 +281,9 @@ position from `curl -s http://<PI_HOST>:8000/status`:
        Basil: {x: <x>, y: <y>, z: <z>}
    ```
 4. Try one seed, standing by. The robot can't feel whether it picked one up, so look.
+
+One request sows at most 6 of a kind and 12 in all, so it fits in the half hour a job may
+take. If a job does run out of time while holding a seed, the suction is switched off.
 
 Use the plant names the map uses (`curl -s http://<PI_HOST>:8000/plants`).
 

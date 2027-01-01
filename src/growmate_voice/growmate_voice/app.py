@@ -278,6 +278,18 @@ def _position_unknown_payload(action: str, source: str) -> Dict[str, Any]:
     return payload
 
 
+def _still_moving_payload(action: str, source: str) -> Dict[str, Any]:
+    """A step from where it is now would be a step from a place it is only passing."""
+    _record(source, action, [], "error", "robot is moving; nothing sent")
+    payload = _position_payload(last_cmd=_STILL_MOVING_TTS)
+    payload["tts_text"] = _STILL_MOVING_TTS
+    payload["error"] = True
+    return payload
+
+
+_STILL_MOVING_TTS = "I'm still moving. Wait until I've stopped, then try again."
+
+
 # --------------------------------------------------------------------------- robot actions
 def _record(
     source: str,
@@ -313,8 +325,11 @@ def _do_jog(axis: str, direction: int, step: float, source: str = "button") -> D
     at: Optional[Dict[str, float]] = {"x": _STATE.pos_x, "y": _STATE.pos_y, "z": _STATE.pos_z}
     if _robot_has_ros():
         at = _heard_position(_STATE.robot.position())
+        action = f"{axis}_{'plus' if direction > 0 else 'minus'}"
+        if _STATE.robot.busy():
+            return _still_moving_payload(action, source)
         if at is None:
-            return _position_unknown_payload(f"{axis}_{'plus' if direction > 0 else 'minus'}", source)
+            return _position_unknown_payload(action, source)
     to = _jog_target(at, axis, direction, step)
     if not _robot_has_ros():
         _heard_position(to)     # nobody else will say where a simulated robot is
@@ -452,6 +467,8 @@ def _dispatch_via_pi(action: str, source: str,
             if status_now is None:
                 return _pi_unreachable_payload(action, source, "no answer from /status")
             at = _heard_position(status_now.get("position"))
+            if status_now.get("busy") and not status_now.get("intent_active"):
+                return _still_moving_payload(action, source)    # else /intent says what it is busy with
             if at is None:
                 return _position_unknown_payload(action, source)
             to = _jog_target(at, axis, direction, step)

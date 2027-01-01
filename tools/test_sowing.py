@@ -66,7 +66,7 @@ class Ran:
     """One request on a fresh simulated robot."""
 
     def __init__(self, g: GardenConfig, *targets, intents=(), plants=None, weeds=(), tool="seeder",
-                 breaks_at=None, stop_at=None):
+                 breaks_at=None, stop_at=None, limit_s=300.0):
         with contextlib.redirect_stdout(io.StringIO()):
             bridge = FarmBotROS2Bridge(ros2_enabled=False)
         get_tool_state().set(tool) if tool else get_tool_state().clear()
@@ -92,7 +92,7 @@ class Ran:
             with contextlib.redirect_stdout(io.StringIO()):
                 root = build_tree(bridge, g, asked)
                 self.leaves = [n for n in root.iterate() if not n.children]
-                self.result = execute_tree(root, tick_hz=100)
+                self.result = execute_tree(root, timeout_s=limit_s, tick_hz=100)
         finally:
             intent_server.find_all_plants_in_garden, intent_server.find_weeds = before
             get_task_state().clear_estop()
@@ -187,6 +187,11 @@ def test_numbers():
                        "an onion": [(1, "onion")], "no basil": [(0, "basil")], "": [], "the seeds": [],
                        "three basil and two tomatoes": [(3, "basil"), (2, "tomatoes")],
                        "basil, tomatoes and some spring onion": [(1, "basil"), (1, "tomatoes"), (3, "spring onion")],
+                       "twenty basil": [(20, "basil")], "fifteen tomatoes": [(15, "tomatoes")],
+                       "fifty five basil": [(55, "basil")], "five hundred basil": [(500, "basil")],
+                       "a hundred basil": [(100, "basil")], "two dozen basil": [(24, "basil")],
+                       "1.5 basil": [(0, "basil")], "basil in bed 4": [(1, "basil")],
+                       "three basil by the tomatoes": [(3, "basil")],
                        }.items():
         assert builder.sow_requests(said) == want, (said, builder.sow_requests(said))
 
@@ -195,6 +200,15 @@ def test_it_sows_at_most_six_and_says_so():
     ran = Ran(garden(seeding=SOWING), "40 basil")
     assert len(set(ran.spots)) == 6 and "6 is the most" in ran.said, (ran.spots, ran.said)
     assert "the most" not in Ran(garden(seeding=SOWING), "basil").said
+
+
+def test_it_sows_at_most_twelve_in_all_and_says_so():
+    """More would run into the half-hour limit on a job with a seed on the needle."""
+    ran = Ran(garden(seeding=SOWING), "six basil, six tomatoes and six peppers")
+    assert len(set(ran.spots)) == 12 and "12 is the most" in ran.said and "pepper" in ran.said, (ran.spots, ran.said)
+    sow = lambda what: Intent(action="sow_seeds", target=what, response="Sowing.")  # noqa: E731
+    ran = Ran(garden(seeding=SOWING), intents=[sow("six basil"), sow("four tomatoes"), sow("six peppers")])
+    assert len(set(ran.spots)) == 12 and "12 is the most" in ran.said, (ran.spots, ran.said)
 
 
 def test_seed_names():
@@ -267,6 +281,15 @@ def test_a_broken_move_lets_go_of_the_seed():
     assert ran.commands[-1] == "D_V_0" and ran.commands.count("D_V_1") == 1, ran.commands
     assert intent_server._friendly_failure(ran.result) == "The move didn't complete, so I stopped there."
     assert ran.events == [] and "sowing" not in ran.said
+
+
+def test_running_out_of_time_lets_go_of_the_seed():
+    full = Ran(garden(seeding=SOWING), "three basil").commands
+    for limit in (0.15, 0.3, 0.5, 0.8):
+        ran = Ran(garden(seeding=SOWING), "three basil", limit_s=limit)
+        assert len(ran.commands) < len(full), "raise the count: this one finished"
+        on, off = (max((i for i, c in enumerate(ran.commands) if c == cmd), default=-1) for cmd in ("D_V_1", "D_V_0"))
+        assert off >= on, (limit, ran.commands)
 
 
 def test_stuck_suction_is_explained():
