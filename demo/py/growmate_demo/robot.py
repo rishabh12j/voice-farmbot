@@ -185,17 +185,22 @@ class VirtualFarmBot:
                 and w["z_min"] - 1 <= z <= w["z_max"] + 1):
             raise _Fault
         start, goal = self._world.position(), (x, y, z)
-        across, vertical = PACES[self.pace]
-        full_speed_s = max(abs(x - start[0]) / across, abs(y - start[1]) / across,
-                           abs(z - start[2]) / vertical)
-        t, reported = 0.0, 0.0
+        pace = None
+        t, since_report = 0.0, 0.0
         done = 0.0
         while done < 1.0:
+            if pace != self.pace:       # also in the middle of a move: carry on from here
+                pace = self.pace
+                across, vertical = PACES[pace]
+                full_speed_s = max(abs(x - start[0]) / across, abs(y - start[1]) / across,
+                                   abs(z - start[2]) / vertical)
+                t = _when(done, full_speed_s)
             t += self._dt
+            since_report += self._dt
             done = _progress(t, full_speed_s)
             self._world.set_target(*(a + (b - a) * done for a, b in zip(start, goal)))
-            if t - reported >= _REPORT_EVERY_S:
-                reported = t
+            if since_report >= _REPORT_EVERY_S:
+                since_report = 0.0
                 self._report_position()
             yield
         while (max(abs(a - b) for a, b in zip(self._world.position(), goal)) >= _ARRIVED_MM
@@ -297,3 +302,15 @@ def _progress(t: float, full_speed_s: float) -> float:
     if t > full_speed_s:
         return 1 - (total - t) ** 2 / (2 * _RAMP_S) / full_speed_s
     return (t - _RAMP_S / 2) / full_speed_s
+
+
+def _when(done: float, full_speed_s: float) -> float:
+    """The time at which a move is ``done`` (0 to 1) of the way: ``_progress`` backwards."""
+    early, late = 0.0, full_speed_s + 2 * _RAMP_S
+    for _ in range(40):
+        middle = (early + late) / 2
+        if _progress(middle, full_speed_s) < done:
+            early = middle
+        else:
+            late = middle
+    return early

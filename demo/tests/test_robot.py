@@ -86,6 +86,22 @@ def test_move_takes_time_and_arrives():
     assert math.dist(r.world.position(), where(r)) < 0.1, "reported position is not the real one"
 
 
+def test_changing_pace_takes_effect_in_the_middle_of_a_move():
+    r = rig("real")
+    r.bridge.publish("M 2500 0 0")
+    r.run(3)
+    for pace, slowest, fastest in [("demo", 800, 1050), ("real", 60, 130)]:
+        before = r.world.position()[0]
+        r.robot.pace = pace
+        for _ in range(10):
+            last = r.world.position()[0]
+            r.run(0.1)
+            assert r.world.position()[0] >= last - 0.5, f"went backwards after switching to {pace}"
+        assert slowest < r.world.position()[0] - before < fastest, (pace, before, r.world.position()[0])
+    r.run(30)
+    assert math.dist(where(r), (2500, 0, 0)) < 1 and r.bridge.completion_count() == 1
+
+
 def test_longest_move_beats_the_brains_timeout_at_real_pace():
     r = rig("real")
     assert 60 < r.do("M 5691.2 2734 0") < 90   # MOVE_TIMEOUT_S
