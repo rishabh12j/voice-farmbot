@@ -13,6 +13,44 @@
     <script type="module" src="/src/main.ts"></script>
   </head>
   <body data-ready="false">
+    <dialog class="welcome" aria-labelledby="welcome-title">
+      <div class="home-page">
+        <h2 id="welcome-title">GrowMate</h2>
+        <p class="lead">A garden robot you can talk to.</p>
+        <div class="ways">
+          <section>
+            <img src="/welcome/garden.webp" alt="" width="640" height="400" />
+            <div>
+              <h3>Grow a garden</h3>
+              <p>A game. Plan a bed, then sow, water and weed it by voice.</p>
+            </div>
+            <div class="go">
+              <button type="button" class="play">Play</button>
+              <button type="button" class="again" hidden>Start a new garden</button>
+            </div>
+          </section>
+          <section>
+            <img src="/welcome/greenhouse.webp" alt="" width="640" height="400" />
+            <div>
+              <h3>Demo Greenhouse</h3>
+              <p>Give commands to the robot GrowMate was built for.</p>
+            </div>
+            <div class="go">
+              <button type="button" class="look">Look around</button>
+            </div>
+          </section>
+        </div>
+      </div>
+      <div class="starts" hidden>
+        <h2>What would you like to start with?</h2>
+        <p class="replaces" hidden>This replaces the garden you have. You can't undo it.</p>
+        <button type="button" data-start="salad"><strong>Salad bed</strong> 12 plants to look after. Good for a first go.</button>
+        <button type="button" data-start="empty"><strong>Empty bed</strong> Choose every plant yourself.</button>
+        <button type="button" data-start="maynooth"><strong>Demo Greenhouse's plants</strong> A big bed with 56 plants. Plenty to do.</button>
+        <button type="button" class="back">Back</button>
+      </div>
+      <p class="welcome-status" aria-live="polite">Getting the robot ready… The first visit can take 15 seconds.</p>
+    </dialog>
     <main>
       <section class="garden" aria-label="The garden">
         <canvas aria-label="3D view of the garden bed and robot. Drag to turn, scroll or pinch to zoom, or use Free roam to move around."></canvas>
@@ -61,7 +99,10 @@
 
       <section class="panel" aria-label="Talk to the robot">
         <header>
-          <h1>GrowMate</h1>
+          <div class="title">
+            <h1>GrowMate</h1>
+            <button type="button" class="to-welcome"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11.5 12 4l8 7.5M6.5 9.5V20h11V9.5" /></svg>Home</button>
+          </div>
           <p>Talk to the garden robot, or type.</p>
           <div class="group places" role="group" aria-label="Which garden">
             <button type="button" data-place="maynooth" aria-pressed="true" disabled>Demo Greenhouse</button>
@@ -75,6 +116,13 @@
             <button type="button" class="open-shared">Open it</button>
             <button type="button" class="keep-mine">Keep mine</button>
           </div>
+        </section>
+
+        <section class="first" aria-label="First steps" hidden>
+          <h2>First steps</h2>
+          <ol></ol>
+          <p class="over" hidden>That's the basics. Plants that get water are ready to pick in a few days. To plan your own bed, press "Change the garden".</p>
+          <button type="button" class="skip">Skip these</button>
         </section>
 
         <section class="plot" aria-label="My garden" hidden>

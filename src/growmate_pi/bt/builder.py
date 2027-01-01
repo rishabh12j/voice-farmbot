@@ -813,7 +813,7 @@ def _tree_clear_weeds(bridge, garden, intent: Intent) -> py_trees.behaviour.Beha
     tools = garden.tools_by_name()
     task_id = _uuid.uuid4().hex[:8]
     total = len(in_bounds)
-    label = f"Clearing {total} weeds"
+    label = f"Clearing {total} {'weed' if total == 1 else 'weeds'}"
 
     children: List[py_trees.behaviour.Behaviour] = [
         TaskBoundary("start", task_id=task_id, label=label, total_steps=total,

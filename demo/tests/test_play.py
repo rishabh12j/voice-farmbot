@@ -447,6 +447,21 @@ def test_a_moisture_check_lists_the_dry_ones():
     assert answer["kind"] == "say" and "Nothing is planted" in answer["say"] and empty.motion() == []
 
 
+def test_undo_never_puts_a_plant_on_a_weed():
+    rig = Rig("salad", weather="mild")
+    there = rig.plants()["1"]
+    for op, args in (("remove", {"index": 1}), ("move", {"index": 1, "x": there["x"] + 20, "y": there["y"]})):
+        assert rig.s.edit(op, args)["ok"], op
+        rig.s.season.weeds[900] = (there["x"] - 90, there["y"])
+        before = rig.my()["plants"]
+        undone = rig.s.edit("undo", {})
+        assert not undone["ok"] and "weed" in undone["why"], (op, undone)
+        assert rig.my()["plants"] == before
+        del rig.s.season.weeds[900]
+        assert rig.my()["can_undo"] and rig.s.edit("undo", {})["ok"], "it works once the weed has gone"
+        assert rig.plants()["1"]["x"] == there["x"]
+
+
 def test_the_care_report_matches_the_garden():
     rig = weedy(*WEEDS, weather="hot")
     for index in rig.s.plot.plants:

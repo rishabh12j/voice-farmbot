@@ -318,6 +318,7 @@ test("a link asks before replacing a garden you have", async ({ page, browser })
   await expect.poll(async () => (await plants(page)).length).toBe(13);
   const other = await elsewhere(browser, new URL("/", page.url()).href);
   await expect(other.locator("body")).toHaveAttribute("data-ready", "true", { timeout: 60_000 });
+  await button(other, "Look around").click();
   await button(other, "My garden").click();
   await button(other, "Change the garden").click();
   const link = await shareLink(other);

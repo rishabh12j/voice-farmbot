@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 from collections import Counter
 from pathlib import Path
-from typing import Callable, List, Optional
+from typing import Callable, List, Optional, Tuple
 
 import yaml
 
@@ -28,6 +28,7 @@ _BED_SIZE = ("length", "width")     # needs a new scene, so not a setting to fli
 _NOTHING_PLANTED = "Nothing is planted in this bed yet, so there's nothing to water."
 _NOTHING_TO_CHECK = "Nothing is planted in this bed yet, so there's no soil to check."
 _NO_WEEDS = "There are no weeds in the bed right now."
+_WEED_IN_THE_WAY = "A weed has come up where the plant was. Ask the robot to clear the weeds, then undo."
 _ON_A_WEED = "There's a weed there. Ask the robot to clear the weeds first."
 _WAIT = "The robot is working. Wait until it has finished, or press stop."
 _ODD = "That didn't work. Please try again."
@@ -72,7 +73,7 @@ class GardenSession(DemoSession):
         self._paused = False
         self._note: Optional[dict] = None       # about this morning's routine
         self._notes = 0
-        self._undo: List[Callable[[], None]] = []
+        self._undo: List[Tuple[Callable[[], None], Optional[Tuple[float, float]]]] = []
 
     def _act(self, text: str, items: List[dict], confirmed: bool) -> dict:
         # With an empty map the brain hands "water everything" to the robot's
@@ -153,9 +154,12 @@ class GardenSession(DemoSession):
     def spot_problem(self, x: float, y: float, moving: Optional[int] = None) -> Optional[str]:
         """Why nothing can be planted there, or None. ``moving``: the plant that is being moved."""
         problem = self.plot.spot_problem(x, y, moving)
-        if not problem and any(math.hypot(wx - x, wy - y) < WEED_CLEAR_MM for wx, wy in self.season.weeds.values()):
+        if not problem and self._weed_near(x, y):
             return _ON_A_WEED       # the weeder would come down right beside it
         return problem
+
+    def _weed_near(self, x: float, y: float) -> bool:
+        return any(math.hypot(wx - x, wy - y) < WEED_CLEAR_MM for wx, wy in self.season.weeds.values())
 
     def _check_spot(self, x: float, y: float, moving: Optional[int] = None) -> None:
         problem = self.spot_problem(x, y, moving)
@@ -206,13 +210,13 @@ class GardenSession(DemoSession):
 
         self.plot.move(index, x, y)
         self._tell_robot(index, self.robot.moisture[index])
-        self._can_undo(put_back)
+        self._can_undo(put_back, before)
         return index
 
     def _remove(self, index: int) -> int:
         plant, moisture = self.plot.find(index), self.robot.moisture[index]
         self._take_out(index)
-        self._can_undo(lambda: self._put_in(index, plant, moisture))
+        self._can_undo(lambda: self._put_in(index, plant, moisture), (plant.x, plant.y))
         return index
 
     def _pick(self, index: int) -> int:
@@ -222,7 +226,7 @@ class GardenSession(DemoSession):
             raise GardenError(f"This {label} isn't full-grown yet.")
         self._remove(index)
         self._harvest[label] = self._harvest.get(label, 0) + 1
-        put_back = self._undo.pop()
+        put_back, spot = self._undo.pop()
 
         def unpick():
             put_back()
@@ -230,16 +234,21 @@ class GardenSession(DemoSession):
             if not self._harvest[label]:
                 del self._harvest[label]
 
-        self._can_undo(unpick)
+        self._can_undo(unpick, spot)
         return index
 
     def _go_back(self) -> None:
         if not self._undo:
             raise GardenError("There is nothing to undo.")
-        self._undo.pop()()
+        how, spot = self._undo[-1]
+        if spot and self._weed_near(*spot):
+            raise GardenError(_WEED_IN_THE_WAY)
+        self._undo.pop()
+        how()
 
-    def _can_undo(self, how: Callable[[], None]) -> None:
-        self._undo.append(how)
+    def _can_undo(self, how: Callable[[], None], spot: Optional[Tuple[float, float]] = None) -> None:
+        """``spot``: where undoing it puts a plant back."""
+        self._undo.append((how, spot))
         del self._undo[:-_MOST_UNDO]
 
     def _take_out(self, index: int) -> None:

@@ -2,6 +2,7 @@
 
 const GARDEN = "growmate.garden.v1";
 const PLACE = "growmate.place";
+const STEPS = "growmate.steps";
 const MARK = "#g="; // what comes after a # is never sent to a server
 const LONGEST_LINK = 20_000;
 const LONGEST_GARDEN = 60_000; // garden.py reads no more than this
@@ -26,6 +27,18 @@ export const savedGarden = () => read(GARDEN);
 /** False if this browser won't keep it. */
 export const saveGarden = (garden: string) => write(GARDEN, garden);
 export const lastPlace = () => read(PLACE);
+export const savedSteps = () => read(STEPS) ?? steps;
+export const saveSteps = (value: string) => void ((steps = value), write(STEPS, value));
+let steps: string | null = null; // for browsers that won't keep it
+/** Which day a saved garden is on, or null if that can't be read. */
+export function dayOf(garden: string | null): number | null {
+  try {
+    const day = JSON.parse(garden ?? "").progress.day;
+    return Number.isInteger(day) ? day : null;
+  } catch {
+    return null;
+  }
+}
 export const savePlace = (place: string) => void write(PLACE, place);
 
 /** Save the garden in the visitor's downloads. */
@@ -45,9 +58,11 @@ export async function toLink(garden: string): Promise<string> {
   return `${location.origin}${location.pathname}${MARK}${text.replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "")}`;
 }
 
+export const hasLink = () => location.hash.startsWith(MARK);
+
 /** The garden in the page's address: null if there is none, "" if it can't be read. */
 export async function fromLink(): Promise<string | null> {
-  if (!location.hash.startsWith(MARK)) return null;
+  if (!hasLink()) return null;
   const text = location.hash.slice(MARK.length);
   history.replaceState(null, "", location.pathname + location.search); // so a reload carries on, not starts again
   if (text.length > LONGEST_LINK) return "";

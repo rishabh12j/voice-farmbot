@@ -128,6 +128,14 @@ def test_no_depth_means_no_weeding():
         assert "how deep" in ran.said and "haven't tried" in ran.said, ran.said
 
 
+def test_one_weed_is_a_weed():
+    for count, label in ((1, "Clearing 1 weed"), (2, "Clearing 2 weeds")):
+        g = garden(plunge_z=-445)
+        intent_server.find_weeds = lambda: WEEDS[:count]
+        root = build_tree(quiet_bridge(), g, [Intent(action="clear_weeds", response="")])
+        assert [n._label for n in root.iterate() if n.name.startswith("BeginTask")] == [label]
+
+
 def test_no_weeds_still_asks_for_a_scan():
     for g in (garden(), garden(plunge_z=-445)):
         ran = weed(g, weeds=[])

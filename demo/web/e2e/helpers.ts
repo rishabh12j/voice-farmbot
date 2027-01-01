@@ -36,6 +36,7 @@ export async function stubHelper(page: Page, answers: string[]) {
 export async function open(page: Page) {
   await page.goto("/");
   await expect(page.locator("body")).toHaveAttribute("data-ready", "true", { timeout: 60_000 });
+  await page.getByRole("button", { name: "Look around", exact: true }).click();
 }
 
 export async function say(page: Page, text: string) {

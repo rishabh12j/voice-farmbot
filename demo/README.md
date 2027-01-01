@@ -8,6 +8,10 @@ garden. There is nothing to install, and no robot behind it.
 | **Demo Greenhouse** | The 56 plants of the greenhouse GrowMate was built for. |
 | **My garden** | A bed you plan yourself. Days pass, plants grow, soil dries and weeds come up. |
 
+Visitors start at a welcome with these two ways in, which can be answered while
+the robot loads. A first garden comes with three steps to try. A shared link
+skips the welcome.
+
 **What is real.** The behaviour trees, the safety checks and the reading of the
 AI's replies are the files in `src/`, unchanged, run by Python in the browser
 ([Pyodide](https://pyodide.org)). The robot moves in the
