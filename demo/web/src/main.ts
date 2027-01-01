@@ -5,7 +5,8 @@ import { classify, explain, explainUnheard, transcribe } from "./api.ts";
 import { type Answer, Brain, type State } from "./brain.ts";
 import { loadGarden } from "./plants.ts";
 import * as ui from "./ui.ts";
-import { View } from "./view.ts";
+import type { Way } from "./roam.ts";
+import { type Camera, View } from "./view.ts";
 import { VoiceProblem, canSpeak, hush, onVoices, record, speak, unlockSpeech } from "./voice.ts";
 import { World } from "./world.ts";
 
@@ -259,7 +260,21 @@ function connect(examples: Example[]) {
     hush();
     if (mic && mic.stage !== "reading") cancelTalk(); // nobody expects to be heard from another tab
   });
-  ui.choices("view", (v) => view?.look(v as "bed" | "robot"));
+  ui.choices("view", (v) => {
+    view?.look(v as Camera);
+    ui.showPad(v === "free" && Boolean(view));
+  });
+  for (const arrow of document.querySelectorAll<HTMLButtonElement>("[data-go]")) {
+    const way = arrow.dataset.go as Way;
+    const letGo = () => view?.roam.letGo(way);
+    arrow.addEventListener("pointerdown", (event) => {
+      arrow.setPointerCapture(event.pointerId);
+      view?.roam.hold(way, way);
+    });
+    for (const over of ["pointerup", "pointercancel", "lostpointercapture"]) arrow.addEventListener(over, letGo);
+    arrow.addEventListener("contextmenu", (event) => event.preventDefault()); // a long press on a phone
+    arrow.addEventListener("click", (event) => event.detail === 0 && view?.roam.step(way)); // pressed with a key
+  }
   ui.choices("pace", (v) => brain?.setPace(v));
   ui.choices("rate", (v) => (rate = Number(v)));
   ui.$(".examples ul").append(
@@ -278,7 +293,7 @@ async function start() {
   connect(recorded.examples);
   const [world, garden] = await Promise.all([World.load(`${GEN}scene.xml`), loadGarden(`${GEN}plants/`)]);
   try {
-    view = new View(ui.$<HTMLCanvasElement>("canvas"), world, garden);
+    view = new View(ui.$<HTMLCanvasElement>("canvas"), world, garden, () => ui.$('[data-view="free"]').click());
   } catch (err) {
     console.warn(err);
     const note = ui.$(".no-3d");
@@ -289,7 +304,7 @@ async function start() {
   ui.setStatus("Waking the robot up… The first visit can take 15 seconds.");
   await new Promise((painted) => setTimeout(painted, 50));
   brain = await Brain.load(world, GEN);
-  (window as any).growmate = { state: () => brain!.state(), robotTop: () => view?.robotTop(), garden: () => view?.garden() }; // for the tests, and the curious
+  (window as any).growmate = { state: () => brain!.state(), robotTop: () => view?.robotTop(), garden: () => view?.garden(), camera: () => view?.where() }; // for the tests, and the curious
   ui.setReady("true");
   refresh();
 }

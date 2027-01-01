@@ -6,6 +6,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 
 import { type GardenFiles, plantMeshes, Soil } from "./plants.ts";
+import { Roam } from "./roam.ts";
 import type { World } from "./world.ts";
 
 const STAND_IN_GROUP = 3; // growmate_demo/scene.py
@@ -25,13 +26,14 @@ const [PLANE, SPHERE, CAPSULE, CYLINDER, MESH] = [0, 2, 3, 5, 7];
 // Edges sharper than this are drawn as edges, not as rounded corners.
 const SMOOTH = Math.cos((38 * Math.PI) / 180);
 
-export type Camera = "bed" | "robot";
+export type Camera = "bed" | "robot" | "free";
 
 export class View {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(38, 1, 0.05, 60);
   private readonly controls: OrbitControls;
+  readonly roam: Roam;
   private readonly moving: { mesh: THREE.InstancedMesh; slot: number; geom: number }[] = [];
   private readonly plants: THREE.InstancedMesh[];
   private readonly soil: Soil;
@@ -52,6 +54,8 @@ export class View {
     private readonly canvas: HTMLCanvasElement,
     private readonly world: World,
     files: GardenFiles,
+    /** Someone pressed a walking key, so wants to roam. */
+    wantsToRoam: () => void,
   ) {
     const phone = matchMedia("(max-width: 820px)").matches;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -90,6 +94,9 @@ export class View {
     this.controls.maxDistance = 14;
     this.controls.maxPolarAngle = Math.PI / 2 - 0.05;
     this.controls.addEventListener("start", () => (this.flying = null));
+    // Anywhere over the bed and a few metres around it, from just above the soil.
+    const room = new THREE.Box3(new THREE.Vector3(-5, -8, this.soilZ + 0.06), new THREE.Vector3(12, 10, 7));
+    this.roam = new Roam(this.camera, canvas, room, wantsToRoam);
     this.resize();
     this.look("bed", true);
     new ResizeObserver(() => this.resize()).observe(canvas.parentElement!);
@@ -97,6 +104,16 @@ export class View {
 
   look(at: Camera, now = false) {
     this.following = at === "robot";
+    this.controls.zoomToCursor = at === "bed"; // not while following, which keeps the robot in the middle
+    this.controls.enabled = at !== "free";
+    if (at === "free") {
+      this.flying = null;
+      return this.roam.start();
+    }
+    if (this.roam.on) {
+      this.roam.stop();
+      this.controls.target.copy(this.camera.position).add(this.roam.facing().multiplyScalar(2)); // turn from where it looks now
+    }
     const head = this.headPosition();
     const narrow = this.camera.aspect < 1.25;
     this.flying = this.following
@@ -110,6 +127,11 @@ export class View {
       this.controls.target.copy(this.flying.look);
       this.flying = null;
     }
+  }
+
+  /** Where the camera is and which way it faces. */
+  where() {
+    return { at: this.camera.position.toArray(), facing: this.roam.facing().toArray() };
   }
 
   /** How far down the canvas the top of the robot's upright is, in CSS pixels. */
@@ -149,7 +171,8 @@ export class View {
     this.lamp.position.set(head.x + 0.1, head.y, 0.1);
 
     const ease = 1 - Math.exp(-dt * 5);
-    if (this.flying) {
+    if (this.roam.on) this.roam.update(dt);
+    else if (this.flying) {
       this.camera.position.lerp(this.flying.to, ease);
       this.controls.target.lerp(this.flying.look, ease);
       if (this.camera.position.distanceTo(this.flying.to) < 0.02) this.flying = null;
@@ -158,7 +181,7 @@ export class View {
       this.controls.target.add(drift);
       this.camera.position.add(drift);
     }
-    this.controls.update();
+    if (!this.roam.on) this.controls.update();
     this.renderer.render(this.scene, this.camera);
   }
 

@@ -15,13 +15,26 @@
   <body data-ready="false">
     <main>
       <section class="garden" aria-label="The garden">
-        <canvas aria-label="3D view of the garden bed and robot. Drag to turn, scroll or pinch to zoom."></canvas>
+        <canvas aria-label="3D view of the garden bed and robot. Drag to turn, scroll or pinch to zoom, or use Free roam to move around."></canvas>
         <p class="badge">Simulation</p>
         <p class="follow-label" hidden></p>
+        <p class="roam-hint" hidden>
+          <span class="long">Drag to look around. Move with the arrow keys, W A S D or these buttons. Scroll to go closer.</span>
+          <span class="short">One finger looks around. Two fingers or the arrows move.</span>
+        </p>
         <div class="view-controls">
+          <div class="pad" role="group" aria-label="Move around" hidden>
+            <button type="button" data-go="forward" aria-label="Forward" title="Forward"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-6 6 6-6 6 6" /></svg></button>
+            <button type="button" data-go="up" aria-label="Up" title="Up"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V9m-5 5 5-5 5 5M6 4h12" /></svg></button>
+            <button type="button" data-go="left" aria-label="Left" title="Left"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5m6-6-6 6 6 6" /></svg></button>
+            <button type="button" data-go="back" aria-label="Back" title="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14m-6-6 6 6 6-6" /></svg></button>
+            <button type="button" data-go="right" aria-label="Right" title="Right"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6" /></svg></button>
+            <button type="button" data-go="down" aria-label="Down" title="Down"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-5-5 5 5 5-5M6 20h12" /></svg></button>
+          </div>
           <div class="group" role="group" aria-label="Camera">
             <button type="button" data-view="bed" aria-pressed="true" aria-label="Whole bed"><span class="long">Whole bed</span><span class="short">Bed</span></button>
             <button type="button" data-view="robot" aria-pressed="false" aria-label="Follow robot"><span class="long">Follow robot</span><span class="short">Robot</span></button>
+            <button type="button" data-view="free" aria-pressed="false" aria-label="Free roam"><span class="long">Free roam</span><span class="short">Roam</span></button>
           </div>
           <div class="group" role="group" aria-label="Robot speed">
             <button type="button" data-pace="demo" aria-pressed="true" aria-label="Demo speed"><span class="long">Demo speed</span><span class="short">Demo</span></button>

@@ -163,6 +163,13 @@ function showSteps(steps: Step[]) {
   }
 }
 
+let hintTimer = 0;
+export function showPad(visible: boolean) {
+  $(".pad").hidden = $(".roam-hint").hidden = !visible;
+  clearTimeout(hintTimer);
+  hintTimer = window.setTimeout(() => ($(".roam-hint").hidden = true), 9000); // then give the view back
+}
+
 /** One of a group of buttons is on at a time. */
 export function choices(name: string, pick: (value: string) => void) {
   const buttons = [...document.querySelectorAll<HTMLButtonElement>(`[data-${name}]`)];
