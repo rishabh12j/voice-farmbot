@@ -12,6 +12,8 @@ action without the right preceding ``CheckAvailable`` / ``CheckBounds`` /
 
 from __future__ import annotations
 
+import math
+import re
 import time as _time
 import uuid as _uuid
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -66,6 +68,9 @@ SCAN_Z = -250.0
 SCAN_DWELL_S = 2.0       # let detection finish at a static spot before moving on
 SCAN_MAX_X_MM: Optional[float] = None
 SCAN_MAX_Y_MM: Optional[float] = None
+
+# The most seeds of one kind sown in one go. Each takes its own trip to the tray.
+MOST_SEEDS = 6
 
 
 def _seq(name: str, *children) -> py_trees.composites.Sequence:
@@ -166,6 +171,16 @@ def _named_target_xy(garden: GardenConfig, target: str) -> Tuple[float, float]:
     return float(place.x), float(place.y)
 
 
+def _guarded_move(bridge: FarmBotROS2Bridge, garden: GardenConfig, x: float,
+                  y: float, z: float, name: str) -> List[py_trees.behaviour.Behaviour]:
+    """One verified move and the bounds check that belongs to it."""
+    return [
+        CheckBounds(garden, x=x, y=y, z=z, name=f"CheckBounds.{name}"),
+        MoveTo(bridge, x=x, y=y, z=z, verify=True, timeout_s=MOVE_TIMEOUT_S,
+               name=name, check_mm=garden.position_verify_mm()),
+    ]
+
+
 def _dip_probe(
     bridge: FarmBotROS2Bridge,
     garden: GardenConfig,
@@ -183,19 +198,11 @@ def _dip_probe(
     """
     probe_z, offset_x = garden.soil_probe()
     px = x + offset_x
-
-    def guarded(z: float, step: str) -> List[py_trees.behaviour.Behaviour]:
-        return [
-            CheckBounds(garden, x=px, y=y, z=z, name=f"CheckBounds.{step}({label})"),
-            MoveTo(bridge, x=px, y=y, z=z, verify=True, timeout_s=MOVE_TIMEOUT_S,
-                   name=f"{step}({label})", check_mm=garden.position_verify_mm()),
-        ]
-
     return [
-        *guarded(0.0, "MoveTo.sense"),
-        *guarded(probe_z, "Plunge.probe"),
+        *_guarded_move(bridge, garden, px, y, 0.0, f"MoveTo.sense({label})"),
+        *_guarded_move(bridge, garden, px, y, probe_z, f"Plunge.probe({label})"),
         read,
-        *guarded(0.0, "Raise.probe"),
+        *_guarded_move(bridge, garden, px, y, 0.0, f"Raise.probe({label})"),
     ]
 
 
@@ -863,6 +870,193 @@ def _tree_clear_weeds(bridge, garden, intent: Intent) -> py_trees.behaviour.Beha
     return _seq(label, *children)
 
 
+_HOW_MANY = {"zero": 0, "no": 0, "a": 1, "an": 1, "one": 1, "another": 1, "two": 2, "couple": 2,
+             "pair": 2, "three": 3, "some": 3, "few": 3, "several": 3, "four": 4, "five": 5,
+             "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "dozen": 12}
+_SOW_FILLERS = {"the", "my", "our", "of", "in", "more", "new", "extra", "please", "seed", "seeds",
+                "seedling", "seedlings", "plant", "plants"}
+
+
+def sow_requests(target: Optional[str]) -> List[Tuple[int, str]]:
+    """What to sow and how many of each: "three basil and some tomatoes" ->
+    ``[(3, "basil"), (3, "tomatoes")]``. Without a number it is one.
+
+    The model hands over the whole phrase. Reading it is done here, so the
+    model's own output stays flat.
+    """
+    requests = []
+    for part in re.split(r",|&|\band\b|\bplus\b", (target or "").lower()):
+        count, name = None, []
+        for word in re.findall(r"[a-z0-9_']+", part):
+            number = int(word) if word.isdigit() else _HOW_MANY.get(word)
+            if number is None and word not in _SOW_FILLERS:
+                name.append(word)
+            elif number is not None and count in (None, 1):     # "a few", "a couple"
+                count = number
+        if name:
+            requests.append((1 if count is None else count, " ".join(name)))
+    return requests
+
+
+def free_spots(garden: GardenConfig, plants: List[Dict[str, Any]], weeds: List[Dict[str, Any]],
+               kind: str, count: int, spacing: float) -> List[Tuple[float, float]]:
+    """Up to ``count`` places to sow, each ``spacing`` mm from every plant,
+    weed, edge and other spot. Nearest first: to plants of the same kind, or
+    to the seed tray when there are none.
+    """
+    def placed(things):     # a broken position can't be kept clear of
+        return [(t["x"], t["y"]) for t in things if math.isfinite(t["x"]) and math.isfinite(t["y"])]
+
+    def rows(most: float) -> List[float]:
+        step = spacing / 3
+        return [round(spacing + i * step, 1) for i in range(int((most - 2 * spacing) // step) + 1)]
+
+    def plain(name: str) -> str:
+        return name.lower().replace("_", " ")
+
+    taken = placed([*plants, *weeds])
+    near = (placed(p for p in plants if plain(str(p.get("species") or "")) == plain(kind))
+            or [garden.seeding().seeds[kind][:2]])
+    spots: List[Tuple[float, float]] = []
+    for x, y in sorted(((x, y) for x in rows(float(garden.workspace.get("x_max", 5691.2)))
+                        for y in rows(float(garden.workspace.get("y_max", 2734.0)))),
+                       key=lambda at: min(math.dist(at, other) for other in near)):
+        if len(spots) == count:
+            break
+        if all(math.dist((x, y), other) >= spacing for other in taken + spots):
+            spots.append((x, y))
+    return spots
+
+
+def _sow_one(bridge, garden, kind: str, spot: Tuple[float, float], i: int,
+             task_id: str) -> py_trees.behaviour.Behaviour:
+    """Fetch one seed with the suction needle and leave it at ``spot``.
+
+    The suction stays on while the robot travels, so if a step fails it is
+    turned off on the way out. Not after a stop: that already turned it off,
+    and nothing may be sent then.
+    """
+    tray_x, tray_y, tray_z = garden.seeding().seeds[kind]
+    x, y = spot
+
+    def log() -> None:
+        from growmate_pi.intent_server import _event_log
+        if _event_log is not None:
+            _event_log.log(event_type="sown", plant_index=0, plant_name=kind,
+                           payload={"source": "sow_seeds", "task_id": task_id, "x": x, "y": y})
+
+    def suction(on: bool) -> py_trees.behaviour.Behaviour:
+        return PublishCmd(f"D_V_{int(on)}", bridge, verify=True, timeout_s=PUMP_TIMEOUT_S,
+                          name=f"Suction{'On' if on else 'Off'}({i})")
+
+    # P_1 as in _tree_label_plants: spaces would split the name.
+    add = (f"P_1 {x:.1f} {y:.1f} 0.0 50.0 30.0 2.0 100.0 "
+           f"{kind.replace(' ', '_')} Seedling")
+    trip = _seq(
+        f"Sow({i})",
+        *_guarded_move(bridge, garden, tray_x, tray_y, 0.0, f"MoveTo.tray({i})"),
+        suction(True),
+        *_guarded_move(bridge, garden, tray_x, tray_y, tray_z, f"Plunge.tray({i})"),
+        *_guarded_move(bridge, garden, tray_x, tray_y, 0.0, f"Raise.tray({i})"),
+        *_guarded_move(bridge, garden, x, y, 0.0, f"MoveTo.spot({i})"),
+        *_guarded_move(bridge, garden, x, y, garden.seeding().sow_z, f"Plunge.sow({i})"),
+        suction(False),
+        # Recorded as soon as it is let go, so the map is right even if the
+        # way back up fails.
+        PublishCmd(add, bridge, name=f"AddPlant({i})"),
+        LogPlantEvent(log, name=f"LogSown({i})"),
+        *_guarded_move(bridge, garden, x, y, 0.0, f"Raise.sow({i})"),
+    )
+    let_go = _seq(
+        f"LetGo({i})",
+        CheckEstop(name=f"NotStopped({i})"),
+        PublishCmd("D_V_0", bridge, name=f"SuctionOff.after({i})"),
+        py_trees.behaviours.Failure(name=f"Gave up({i})"),
+    )
+    either = py_trees.composites.Selector(name=f"Seed({i})", memory=True)
+    either.add_children([trip, let_go])
+    return either
+
+
+def _tree_sow_seeds(bridge, garden, intent: Intent,
+                    planned: Optional[List[Dict[str, Any]]] = None) -> py_trees.behaviour.Behaviour:
+    """Sow seeds with the seeder, one trip to the tray for each.
+
+    Everything that could be wrong is settled before anything moves: whether
+    this bed is set up for sowing, which seeds, how many, and where they fit.
+    ``planned`` holds the spots earlier sowing in the same request will fill.
+
+    The robot can't feel a seed on its needle, so it says what it did and not
+    that a seed is in the ground.
+    """
+    from growmate_pi.intent_server import find_all_plants_in_garden, find_weeds
+
+    def answer(why: str, text: str) -> py_trees.behaviour.Behaviour:
+        return _seq(f"Sow seeds ({why})", Respond(text))
+
+    def spoken(kind: str) -> str:
+        return kind.lower().replace("_", " ")
+
+    def listed(things: List[str], word: str) -> str:
+        return f" {word} ".join(filter(None, [", ".join(things[:-1]), things[-1]]))
+
+    settings, tools = garden.seeding(), garden.tools_by_name()
+    if settings is None or "seeder" not in tools:
+        return answer("not set up", "I don't know where the seeds are or how deep to sow in this garden "
+                                    "yet, so I haven't tried. The seed tray needs setting up first.")
+    have = listed([spoken(kind) for kind in settings.seeds], "or")
+    requests = sow_requests(intent.target)
+    if not requests:
+        return answer("no seed named", f"Which seeds should I sow? I can do {have}.")
+    for count, name in requests:
+        if garden.resolve_seed(name) is None:
+            return answer("unknown seed", f"I don't have any {name} seeds. I can sow {have}.")
+        if count < 1:
+            return answer("no number", f"How many should I sow? I can do 1 to {MOST_SEEDS} at a time.")
+
+    planned = [] if planned is None else planned
+    plants, weeds, work, notes = find_all_plants_in_garden(), find_weeds(), [], []
+    for count, name in requests:
+        kind, wanted = garden.resolve_seed(name), min(count, MOST_SEEDS)
+        spots = free_spots(garden, [*plants, *planned], weeds, kind, wanted, settings.spacing_mm)
+        planned.extend({"x": x, "y": y, "species": kind} for x, y in spots)
+        work.extend((kind, spot) for spot in spots)
+        if len(spots) < wanted:
+            notes.append(f"There was only room for {len(spots)} {spoken(kind)}." if spots
+                         else f"There was no room for the {spoken(kind)}.")
+        elif count > MOST_SEEDS:
+            notes.append(f"{MOST_SEEDS} is the most I sow in one go.")
+    if not work:
+        return answer("no room", "There's no room left in the bed for more seeds. "
+                                 "Something would have to come out first.")
+
+    def seeds(kind: str) -> str:
+        n = sum(k == kind for k, _ in work)
+        return f"{n} {spoken(kind)} seed{'s' if n > 1 else ''}"
+
+    what = listed([seeds(kind) for kind in dict.fromkeys(kind for kind, _ in work)], "and")
+    task_id, total = _uuid.uuid4().hex[:8], len(work)
+    heights = {(x, y, settings.sow_z) for _, (x, y) in work} | {settings.seeds[kind] for kind, _ in work}
+    children: List[py_trees.behaviour.Behaviour] = [
+        TaskBoundary("start", task_id=task_id, label=f"Sowing {what}", total_steps=total,
+                     name=f"BeginTask({total})"),
+        CheckAvailable(bridge),
+        # A wrong depth or tray position stops here, before the seeder is fetched.
+        *(CheckBounds(garden, x=x, y=y, z=z, name=f"CheckBounds.plan({x:.0f},{y:.0f})")
+          for x, y, z in sorted(heights)),
+        Wait(_ANNOUNCE_PAUSE_S, name="AnnouncePause"),
+        EnsureTool(bridge, "seeder", tools, pin_usable=garden.tool_verify_pin()),
+    ]
+    for i, (kind, spot) in enumerate(work, start=1):
+        children += [CheckEstop(name=f"CheckEstop({i})"),
+                     StepNotify(i, f"{spoken(kind)} seed {i}/{total}", name=f"Step({i}/{total})"),
+                     _sow_one(bridge, garden, kind, spot, i, task_id)]
+    children += [Respond(" ".join([f"I went through sowing {what}. I can't see the seeds themselves, "
+                                   "so look for shoots.", *notes]), name="Summarise"),
+                 TaskBoundary("end", name="EndTask")]
+    return _seq(f"Sow {what}", *children)
+
+
 def _tree_scan_bed(bridge, garden, intent: Intent) -> py_trees.behaviour.Behaviour:
     """Phase 2: scan the bed, detecting plants at each grid position.
 
@@ -1079,12 +1273,31 @@ def _tree_check_sensor(bridge, garden, intent: Intent) -> py_trees.behaviour.Beh
     return _seq(f"Check sensor at {intent.target or 'current'}", *children)
 
 
-def _tree_check_moisture(bridge, intent: Intent) -> py_trees.behaviour.Behaviour:
+def _tree_check_moisture(bridge, garden, intent: Intent) -> py_trees.behaviour.Behaviour:
+    """AURA's whole-bed soil sweep (P_9), with the soil probe on.
+
+    P_9 lowers whatever is on the robot beside every plant and doesn't fetch
+    the probe itself, so the tree has to.
+    """
+    tools = garden.tools_by_name()
+    if "soil_sensor" not in tools:
+        return _seq(
+            "Check moisture (no probe)",
+            Respond("This robot doesn't have a soil probe, so I can't check the soil."),
+        )
     return _seq(
         "Check moisture",
+        TaskBoundary("start", task_id=_uuid.uuid4().hex[:8],
+                     label="Checking the soil", total_steps=2,
+                     name="BeginTask(moisture)"),
         CheckAvailable(bridge),
+        StepNotify(1, "getting the soil probe", name="Step(1/2)"),
+        EnsureTool(bridge, "soil_sensor", tools,
+                   pin_usable=garden.tool_verify_pin()),
+        StepNotify(2, "checking the soil", name="Step(2/2)"),
         PublishCmd("P_9", bridge, name="CheckMoisture"),
         Respond(intent.response),
+        TaskBoundary("end", name="EndTask"),
     )
 
 
@@ -1193,8 +1406,13 @@ def build_subtree(
     bridge: FarmBotROS2Bridge,
     garden: GardenConfig,
     intent: Intent,
+    planned: Optional[List[Dict[str, Any]]] = None,
 ) -> py_trees.behaviour.Behaviour:
-    """Map a single Intent to a py_trees subtree."""
+    """Map a single Intent to a py_trees subtree.
+
+    ``planned`` is shared by the intents of one request, so that two lots of
+    sowing don't choose the same spots.
+    """
     a = intent.action
     if a == "move":
         return _tree_move(bridge, garden, intent)
@@ -1218,6 +1436,8 @@ def build_subtree(
         return _tree_scan_weeds(bridge, intent)
     if a == "clear_weeds":
         return _tree_clear_weeds(bridge, garden, intent)
+    if a == "sow_seeds":
+        return _tree_sow_seeds(bridge, garden, intent, planned)
     if a == "scan_bed":
         return _tree_scan_bed(bridge, garden, intent)
     if a == "find_plants":
@@ -1227,7 +1447,7 @@ def build_subtree(
     if a == "check_sensor":
         return _tree_check_sensor(bridge, garden, intent)
     if a == "check_moisture":
-        return _tree_check_moisture(bridge, intent)
+        return _tree_check_moisture(bridge, garden, intent)
     if a == "mount_tool":
         return _tree_mount_tool(bridge, garden, intent)
     if a == "stow_tool":
@@ -1308,7 +1528,8 @@ def build_tree(
     if not intents:
         return Respond("Nothing to do.", name="NoIntents")
 
-    children = [build_subtree(bridge, garden, i) for i in intents]
+    planned: List[Dict[str, Any]] = []
+    children = [build_subtree(bridge, garden, i, planned) for i in intents]
     lift = (_lift_first(bridge, garden)
             if any(_travels(i, c) for i, c in zip(intents, children)) else None)
     if len(children) == 1:

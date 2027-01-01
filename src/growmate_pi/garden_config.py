@@ -72,6 +72,19 @@ class ResolvedTarget:
     kind: str = "plant"  # "plant" or "location"
 
 
+@dataclass
+class Seeding:
+    sow_z: float        # gantry height (mm) that puts a seed in the soil
+    spacing_mm: float   # how far a seed stays from every plant, weed and edge
+    seeds: Dict[str, Tuple[float, float, float]]    # kind -> where to pick one up
+
+
+def _name_words(name: str) -> frozenset:
+    """Content words of a plant name, as singulars: "tomatoes" -> {"tomato"}."""
+    return frozenset(re.sub(r"(?<=sh|ch)es$|(?<=o)es$|(?<=[^s])s$", "", re.sub(r"ies$", "y", word))
+                     for word in _tokens(name, frozenset({"seed", "seeds"})))
+
+
 class GardenConfig:
     def __init__(self, config_path: str | Path):
         with open(config_path, "r") as f:
@@ -86,6 +99,7 @@ class GardenConfig:
         self.tools: Dict = self.config.get("tools", {})
         self.soil: Dict = self.config.get("soil", {})
         self.weeding: Dict = self.config.get("weeding") or {}
+        self._seeding: Dict = self.config.get("seeding") or {}
 
         self._lookup: Dict[str, Tuple[Dict, str]] = {}
         for p in self.plants:
@@ -260,6 +274,30 @@ class GardenConfig:
         """
         depth = self.weeding.get("plunge_z")
         return None if depth is None else float(depth)
+
+    def seeding(self) -> Optional[Seeding]:
+        """Where the seeds are and how deep to sow, or None until someone has
+        recorded both for THIS bed (``seeding:`` with ``sow_z`` and ``seeds``).
+
+        No defaults, for the same reason as ``weed_plunge_z``.
+        """
+        seeds, sow_z = self._seeding.get("seeds"), self._seeding.get("sow_z")
+        if not seeds or sow_z is None:
+            return None
+        return Seeding(float(sow_z), float(self._seeding.get("spacing_mm", 210)),
+                       {kind: (float(at["x"]), float(at["y"]), float(at["z"])) for kind, at in seeds.items()})
+
+    def resolve_seed(self, name: Optional[str]) -> Optional[str]:
+        """The configured seed a spoken name means ("basils" -> "Basil"), or None."""
+        want, best, best_score = _name_words(name or ""), None, 0.0
+        for kind, at in (self._seeding.get("seeds") or {}).items():
+            for known in (kind, *(at.get("aliases") or [])):
+                have = _name_words(known)
+                if want and have and (want <= have or have <= want):
+                    score = len(want & have) / len(want | have)
+                    if score > best_score:
+                        best, best_score = kind, score
+        return best
 
     def position_verify_mm(self) -> Optional[float]:
         """Tolerance (mm) for post-move position verification, or None when

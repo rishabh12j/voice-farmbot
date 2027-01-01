@@ -187,6 +187,7 @@ def run_corpus(bridge: FarmBotROS2Bridge, garden: GardenConfig
         ("clear_weeds (none on record -> no commands)",
          [_intent("clear_weeds")], False),
         ("check_moisture", [_intent("check_moisture")], False),
+        ("sow_seeds (suction on/off, add to map)", [_intent("sow_seeds", "two mixed pepper")], False),
         ("label_plants", [_intent("label_plants", "left lettuce")], False),
         # Tool verbs publish T_<idx>_1 / T_<idx>_2 directly rather than as a
         # side effect of a job, so they need their own rows — the corpus is a
@@ -249,6 +250,7 @@ def main() -> int:
     print("\n== Builder corpus (sim-ticked) ==")
     bridge = FarmBotROS2Bridge(ros2_enabled=False)
     garden = GardenConfig(REPO / "src" / "growmate_pi" / "config" / "farmbot.yaml")
+    garden._seeding = {"sow_z": -415, "seeds": {"Mixed Pepper": {"x": 10, "y": 2260, "z": -285}}}
     seen: Set[str] = set()
     checked = 0
     for label, cmds, status in run_corpus(bridge, garden):

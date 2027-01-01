@@ -100,7 +100,7 @@ class AICore:
     # tools/test_action_coverage.py fails the build if the two ever drift.
     ACTIONS = ["move", "water", "water_all", "water_smart", "go_home",
                "light_on", "light_off", "photo", "panorama", "scan_weeds",
-               "clear_weeds", "scan_bed", "find_plants", "label_plants",
+               "clear_weeds", "sow_seeds", "scan_bed", "find_plants", "label_plants",
                "check_sensor", "check_moisture", "mount_tool", "stow_tool",
                "emergency_stop", "general_question"]
 
@@ -171,6 +171,10 @@ class AICore:
         # rule 18 (tools) was ablated clean, so it is not the hazard; a rule that
         # names an action-like verb is.
         #
+        # 2027-01: part of that may have been length, not wording. A prompt past
+        # the model's window is cut in half silently, with the same symptom (see
+        # OllamaClient.WINDOW; tools/test_prompt_room.py checks it still fits).
+        #
         # Ground the model in what is ACTUALLY planted (the live active_map from
         # the Pi) rather than a static config superset. This is the garden
         # "memory" the brain infers from: targets resolve to real plants, so we
@@ -189,7 +193,7 @@ Your job is to classify what the user wants into a list of intents.
 {garden_section}
 
 {self._memory_section(memory)}AVAILABLE ACTIONS:
-  ROBOT: move, water, water_all, water_smart, go_home, light_on, light_off, photo, panorama, scan_weeds, clear_weeds, scan_bed, find_plants, label_plants, check_sensor, check_moisture, mount_tool, stow_tool
+  ROBOT: move, water, water_all, water_smart, go_home, light_on, light_off, photo, panorama, scan_weeds, clear_weeds, sow_seeds, scan_bed, find_plants, label_plants, check_sensor, check_moisture, mount_tool, stow_tool
   KNOWLEDGE: general_question
 
 OUTPUT FORMAT -- always return JSON:
@@ -238,6 +242,10 @@ EXAMPLES:
 "clear the weeds" -> {{"intents": [{{"action":"clear_weeds","target":null,"question":null,"response":"Clearing the weeds."}}]}}
 "pull the weeds in bed 2" -> {{"intents": [{{"action":"clear_weeds","target":"bed 2","question":null,"response":"Removing the weeds."}}]}}
 "scan for weeds then clear them" -> {{"intents": [{{"action":"scan_weeds","target":null,"question":null,"response":"Scanning first."}},{{"action":"clear_weeds","target":null,"question":null,"response":"Now clearing them."}}]}}
+"sow three basil" -> {{"intents": [{{"action":"sow_seeds","target":"three basil","question":null,"response":"Sowing three basil."}}]}}
+"plant some tomatoes" -> {{"intents": [{{"action":"sow_seeds","target":"some tomatoes","question":null,"response":"Sowing some tomatoes."}}]}}
+"put in two more lettuces and then water the basil" -> {{"intents": [{{"action":"sow_seeds","target":"two lettuces","question":null,"response":"Sowing two lettuces."}},{{"action":"water","target":"basil","question":null,"response":"Then watering the basil."}}]}}
+"how deep should I sow peppers" -> {{"intents": [{{"action":"general_question","target":"peppers","question":"How deep should I sow pepper seeds?","response":"Good question, let me check."}}]}}
 "scan the bed" -> {{"intents": [{{"action":"scan_bed","target":null,"question":null,"response":"Scanning the bed for plants."}}]}}
 "find the plants" -> {{"intents": [{{"action":"find_plants","target":null,"question":null,"response":"Let me find the plants."}}]}}
 "the left bed is lettuce" -> {{"intents": [{{"action":"label_plants","target":"left lettuce","question":null,"response":"Labeling the left as lettuce."}}]}}

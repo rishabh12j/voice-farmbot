@@ -259,6 +259,31 @@ make the first jog a small one.
 The same applies to the soil probe: until `soil.probe_z` is set (gh1's thresholds were
 calibrated at -435), soil readings are taken at the top of travel, in the air.
 
+### B8. Pi — set up sowing (once per bed)
+
+"Sow three basil" is refused until the greenhouse's config says where the seeds are
+and how deep to sow. Nobody has recorded either on gh1 or gh2. With the seeder on,
+the gantry homed and a hand near the e-stop, use the app's jog buttons and read the
+position from `curl -s http://<PI_HOST>:8000/status`:
+
+1. Put the needle tip just inside one kind of seed in the tray. Note x, y and z.
+   Repeat for each kind.
+2. Over bare soil, lower the needle until the tip is as deep as the seed should go.
+   Note z. Do this in three places and use the highest (closest to 0) of them.
+3. Add this to that greenhouse's config, with your own numbers, and restart the
+   intent server:
+
+   ```yaml
+   seeding:
+     sow_z: <z from step 2>
+     spacing_mm: 210          # kept clear of every plant, weed and edge
+     seeds:
+       Basil: {x: <x>, y: <y>, z: <z>}
+   ```
+4. Try one seed, standing by. The robot can't feel whether it picked one up, so look.
+
+Use the plant names the map uses (`curl -s http://<PI_HOST>:8000/plants`).
+
 ---
 
 ## C. Development gates
@@ -270,7 +295,11 @@ PYTHONPATH=src python3 -m growmate_pi.verify_sim     # expect Failures: 0/N
 python tools/test_wire_grammar.py
 python tools/test_verify_semantics.py
 python tools/test_weed_depth.py
+python tools/test_sowing.py
 ```
+
+After any change to the prompt in `ai_core.py`, also run `python tools/test_prompt_room.py`
+(with the app's `PYTHONPATH`), and try "water everything" on the real model.
 
 On Windows this runs under WSL:
 ```
@@ -304,6 +333,7 @@ its DBSR as a result.
 | `colcon build`: `No module named 'em'` | building inside the venv | `deactivate`, `sudo apt install python3-empy python3-lark python3-catkin-pkg`, rebuild |
 | `map_controller` traceback at bringup | `active_map.yaml` wiped or malformed | re-seed from `tools/maps/` into `<STATE_DIR>`, relaunch |
 | Verified moves all time out to `partial` | `/busy_state` never publishes | confirm with `ros2 topic echo /busy_state`; run with `--no-verify` until fixed |
+| "Water everything" asks which plant; "water them again" forgets | prompt longer than Ollama's window, so half of it was dropped | fixed by `OllamaClient.WINDOW` (8192); run `tools/test_prompt_room.py` |
 | App says "Pi not reachable" | server down or port 8000 blocked | `curl http://<PI_HOST>:8000/plants` from the PC |
 | UI shows old behaviour after a restart | cached embedded HTML/JS | hard-refresh (Ctrl+Shift+R) |
 | Phone mic button does nothing | page is not on an HTTPS origin | use the Cloudflare `trycloudflare.com` URL (§A3), not the LAN IP |

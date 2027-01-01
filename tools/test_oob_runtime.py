@@ -23,6 +23,8 @@ Notes:
   * clear_weeds Python-pre-filters out-of-bounds weeds before building moves, so
     a corrupt weed yields a clean "all out of bounds" refusal; that is still a
     valid no-OOB-motion outcome (the BT CheckBounds is redundant defense there).
+  * sow_seeds chooses its own spots, so a corrupt plant can only make it choose
+    badly; the spots still have to be in bounds.
   * scan_bed is excluded: its coordinates come from config bounds (clamped,
     never map-driven), so it cannot receive a corrupt external coordinate; its
     guard is covered structurally by test_guard_coverage.py.
@@ -69,6 +71,7 @@ BUILDERS = [
     ("water_all", None, "watering_nozzle"),
     ("water_smart", "lettuce", "soil_sensor"),
     ("clear_weeds", None, "weeder"),
+    ("sow_seeds", "basil", "seeder"),
 ]
 
 
@@ -86,7 +89,9 @@ def _patch_map(x: float, y: float) -> None:
 def main() -> int:
     bounds = ts.bounds_from_config(CONFIG)
     garden = GardenConfig(CONFIG)
-    garden.weeding = {"plunge_z": -445.0}   # an unmeasured bed refuses before reading coordinates
+    # An unmeasured bed refuses before reading coordinates.
+    garden.weeding = {"plunge_z": -445.0}
+    garden._seeding = {"sow_z": -415, "seeds": {"Basil": {"x": 10, "y": 2260, "z": -285}}}
     bridge = FarmBotROS2Bridge(ros2_enabled=False)
     failures: List[str] = []
     n = 0

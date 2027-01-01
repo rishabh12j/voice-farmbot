@@ -139,7 +139,7 @@ SCENARIOS: list[IntentRequest] = [
         raw_text="take the tool off",
         client_id="sim",
     ),
-    # --- weeding, with weeds on record (see _weeds_on_record) ------------------
+    # --- weeding, with weeds on record (see _bed_set_up) ------------------------
     IntentRequest(
         # Nobody has measured this bed's weeding depth -> refuse, no motion.
         intents=[Intent(action="clear_weeds", target=None, response="Clearing weeds.")],
@@ -149,6 +149,18 @@ SCENARIOS: list[IntentRequest] = [
     IntentRequest(
         intents=[Intent(action="clear_weeds", target=None, response="Clearing weeds.")],
         raw_text="clear the weeds, depth measured",
+        client_id="sim",
+    ),
+    # --- sowing (see _bed_set_up) -----------------------------------------------
+    IntentRequest(
+        # Nobody has recorded where this bed's seeds are -> refuse, no motion.
+        intents=[Intent(action="sow_seeds", target="two basil", response="Sowing basil.")],
+        raw_text="sow two basil, tray not set up",
+        client_id="sim",
+    ),
+    IntentRequest(
+        intents=[Intent(action="sow_seeds", target="two basil", response="Sowing basil.")],
+        raw_text="sow two basil, tray set up",
         client_id="sim",
     ),
     # Emergency LATCHES the estop, so it stays last — anything after it would
@@ -166,10 +178,18 @@ SCENARIOS: list[IntentRequest] = [
 # until someone has measured it, so this one is for the simulation only.
 WEEDS = [{"x": 900.0, "y": 600.0, "radius": 10.0}, {"x": 1300.0, "y": 800.0, "radius": 10.0}]
 SIM_PLUNGE_Z = -445.0
+SIM_SEEDING = {"sow_z": -415.0, "seeds": {"Basil": {"x": 10.0, "y": 2260.0, "z": -285.0}}}
 
 
 @contextlib.contextmanager
-def _weeds_on_record(garden: GardenConfig, raw_text: str):
+def _bed_set_up(garden: GardenConfig, raw_text: str):
+    if raw_text == "sow two basil, tray set up":
+        garden._seeding = SIM_SEEDING
+        try:
+            yield
+        finally:
+            garden._seeding = {}
+        return
     if not raw_text.startswith("clear the weeds, depth"):
         yield
         return
@@ -195,7 +215,7 @@ def main() -> int:
     for idx, req in enumerate(SCENARIOS, start=1):
         print(f"\n=== Scenario {idx}: '{req.raw_text}' ===")
         bridge.command_log.clear()
-        with _weeds_on_record(garden, req.raw_text):
+        with _bed_set_up(garden, req.raw_text):
             root = build_tree(bridge, garden, req.intents, emergency=req.emergency)
         result = execute_tree(root)
         tts = read_tts_text()
@@ -318,6 +338,23 @@ def main() -> int:
                 print("  -> expected the weeder to be mounted first")
             # The robot can't see whether a weed came out, so it mustn't say so.
             if "cleared" in tts.lower() or "can't tell" not in tts.lower():
+                failures += 1
+                print(f"  -> claims more than it knows: {tts!r}")
+
+        elif req.raw_text == "sow two basil, tray not set up":
+            if result.status != "success" or "how deep to sow" not in tts.lower() or cmds:
+                failures += 1
+                print("  -> expected clean refusal (success + \"how deep to sow\") and no commands, "
+                      f"got {result.status} / {tts!r} / {cmds}")
+
+        elif req.raw_text == "sow two basil, tray set up":
+            heads = [c.split()[0] for c in cmds if c.startswith(("M ", "D_V", "P_"))]
+            trip = ["M", "D_V_1", "M", "M", "M", "M", "D_V_0", "P_1", "M"]
+            if result.status != "success" or heads != trip * 2 or f"T_{tools['seeder']}_1" not in cmds:
+                failures += 1
+                print(f"  -> expected the seeder, then {trip} twice, got {result.status} / {cmds}")
+            # The robot can't feel a seed on the needle, so it mustn't say one is in.
+            if "can't see the seeds" not in tts.lower() or "sowed" in tts.lower():
                 failures += 1
                 print(f"  -> claims more than it knows: {tts!r}")
 

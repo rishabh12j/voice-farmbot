@@ -14,7 +14,7 @@ scenario list, ``test_verify_semantics`` never touches bounds. This test builds
 every action tree and proves the guard is structurally present, so the
 invariant cannot silently regress.
 
-Invariant: in every subtree ``build_subtree`` produces (20 actions x 3 configs,
+Invariant: in every subtree ``build_subtree`` produces (21 actions x 3 configs,
 with a synthetic map so the loops materialize), each ``MoveTo`` leaf L has, among
 its earlier siblings in the same composite (no intervening ``MoveTo``), a
 ``CheckBounds`` whose mode matches L — static coords equal L's coords, or both in
@@ -62,13 +62,14 @@ SAMPLE_TARGETS = {
     "check_sensor": "lettuce",
     "label_plants": "left lettuce",
     "mount_tool": "watering nozzle",
+    "sow_seeds": "three basil",
 }
 
 # The loop builders whose MoveTo leaves are the whole point of this test — assert
 # each actually materialized a move (else the synthetic map didn't take and the
 # test is silently vacuous). water_smart only materializes on a *calibrated*
 # config, so it is asserted on gh1.yaml only (see LOOP_CFG).
-LOOP_ACTIONS = ["water", "water_all", "water_smart", "clear_weeds", "scan_bed"]
+LOOP_ACTIONS = ["water", "water_all", "water_smart", "clear_weeds", "scan_bed", "sow_seeds"]
 LOOP_CFG = "gh1.yaml"  # calibrated: true, so water_smart builds its two passes
 
 
@@ -168,7 +169,9 @@ def main() -> int:
             failures.append(f"config {cfg_name} missing")
             continue
         garden = GardenConfig(cfg)
-        garden.weeding = {"plunge_z": -445.0}   # unmeasured beds refuse, and would build no moves
+        # Beds nobody has measured refuse, and would build no moves.
+        garden.weeding = {"plunge_z": -445.0}
+        garden._seeding = {"sow_z": -415, "seeds": {"Basil": {"x": 10, "y": 2260, "z": -285}}}
         cfg_moves = 0
         for action in actions:
             intent = Intent(action=action, target=SAMPLE_TARGETS.get(action),

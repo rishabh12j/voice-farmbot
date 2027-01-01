@@ -25,7 +25,8 @@ from pydantic import BaseModel, Field
 # /intent, so a 1.0.0 client keeps working; a 1.1.0 client that says
 # "mount_tool" to a 1.0.0 server is rejected by the Literal below, which is the
 # safe direction to fail.
-SCHEMA_VERSION = "1.1.0"
+# 1.2.0: added sow_seeds, additive in the same way.
+SCHEMA_VERSION = "1.2.0"
 
 
 Action = Literal[
@@ -40,6 +41,7 @@ Action = Literal[
     "panorama",
     "scan_weeds",
     "clear_weeds",
+    "sow_seeds",
     "scan_bed",
     "find_plants",
     "label_plants",

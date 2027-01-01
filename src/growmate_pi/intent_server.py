@@ -1318,6 +1318,9 @@ _FAILURE_SPEECH = [
     ("Plunge",         "The move didn't complete, so I stopped there."),
     ("Raise",          "The move didn't complete, so I stopped there."),
     ("GoHome",         "I couldn't confirm the robot made it home."),
+    ("SuctionOn",      "The suction didn't start, so I stopped."),
+    ("SuctionOff",     "The suction didn't confirm turning off — "
+                       "please check the robot."),
     ("PumpOn",         "The water pump didn't respond, so I stopped."),
     ("PumpOff",        "The water pump didn't confirm turning off — "
                        "please check the robot."),

@@ -62,6 +62,7 @@ SAMPLE_TARGETS = {
     "check_sensor": "lettuce",
     "label_plants": "left lettuce",
     "mount_tool": "watering nozzle",
+    "sow_seeds": "three basil",
 }
 
 
@@ -85,14 +86,17 @@ def ai_core_actions() -> Set[str]:
 
 
 def ai_core_prompt_text() -> str:
-    """Every string constant in ai_core.py, concatenated.
+    """Every string constant in ``_classify_prompt``, concatenated.
 
     The prompt is one big f-string, so its literal chunks land here; that is
     enough to ask "does the word 'stow_tool' appear in the prompt at all".
+    Only that function: the ACTIONS list names every verb too.
     """
     tree = ast.parse(AI_CORE_PY.read_text(encoding="utf-8"))
+    prompt = next(n for n in ast.walk(tree)
+                  if isinstance(n, ast.FunctionDef) and n.name == "_classify_prompt")
     return "\n".join(
-        n.value for n in ast.walk(tree)
+        n.value for n in ast.walk(prompt)
         if isinstance(n, ast.Constant) and isinstance(n.value, str)
     )
 

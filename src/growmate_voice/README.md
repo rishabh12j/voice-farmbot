@@ -69,7 +69,7 @@ python -m growmate_voice.app --no-ros2 --pi-url http://localhost:8123/intent
 
 - `move`, `water`, `water_all`, `water_smart`
 - `go_home`, `light_on`, `light_off`
-- `photo`, `panorama`, `scan_weeds`, `clear_weeds`
+- `photo`, `panorama`, `scan_weeds`, `clear_weeds`, `sow_seeds`
 - `scan_bed`, `find_plants`, `label_plants`
 - `check_sensor`, `check_moisture`
 - `mount_tool`, `stow_tool`
