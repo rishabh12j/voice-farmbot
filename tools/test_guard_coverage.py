@@ -168,6 +168,7 @@ def main() -> int:
             failures.append(f"config {cfg_name} missing")
             continue
         garden = GardenConfig(cfg)
+        garden.weeding = {"plunge_z": -445.0}   # unmeasured beds refuse, and would build no moves
         cfg_moves = 0
         for action in actions:
             intent = Intent(action=action, target=SAMPLE_TARGETS.get(action),

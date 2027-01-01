@@ -232,6 +232,25 @@ python -m growmate_voice.app --no-ros2 --pi-url http://<PI_HOST>:8000/intent
 `http://localhost:7860`, hard-refresh, and (for phone access) tunnel it with the
 Cloudflare command from §A3.
 
+### B7. Pi — measure the weeding depth (once per bed)
+
+The robot refuses "clear the weeds" until the greenhouse's config says how low the
+weeder has to go. Nobody has measured this yet on gh1 or gh2. With the intent server
+up, the gantry homed and a hand near the e-stop:
+
+1. Say "pick up the weeder", and check by eye that it is seated.
+2. Run `python3 tools/calibrate_tools.py --weeder-depth`.
+3. Over bare soil, jog the weeder down in small steps until the tip just touches.
+   Press Enter in the script, then raise the weeder before moving on. Do this in
+   three or more places across the bed, then type `d`.
+4. Paste the `weeding:` block it prints into that greenhouse's config, and restart
+   the intent server.
+5. Try it on one weed, standing by. The robot says where the weeder went. It can't
+   see whether the weed came out, so look, or ask it to scan again.
+
+The same applies to the soil probe: until `soil.probe_z` is set (gh1's thresholds were
+calibrated at -435), soil readings are taken at the top of travel, in the air.
+
 ---
 
 ## C. Development gates
@@ -242,6 +261,7 @@ Before committing a builder/node/schema change, from the repo root:
 PYTHONPATH=src python3 -m growmate_pi.verify_sim     # expect Failures: 0/N
 python tools/test_wire_grammar.py
 python tools/test_verify_semantics.py
+python tools/test_weed_depth.py
 ```
 
 On Windows this runs under WSL:

@@ -86,6 +86,7 @@ def _patch_map(x: float, y: float) -> None:
 def main() -> int:
     bounds = ts.bounds_from_config(CONFIG)
     garden = GardenConfig(CONFIG)
+    garden.weeding = {"plunge_z": -445.0}   # an unmeasured bed refuses before reading coordinates
     bridge = FarmBotROS2Bridge(ros2_enabled=False)
     failures: List[str] = []
     n = 0

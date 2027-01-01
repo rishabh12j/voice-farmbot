@@ -42,7 +42,6 @@ from growmate_pi.bt.action_nodes import (
     SummariseSmart,
     TaskBoundary,
     Wait,
-    WEED_PLUNGE_Z,
 )
 from growmate_pi.bt.condition_nodes import (
     CheckAvailable,
@@ -763,9 +762,12 @@ def _tree_clear_weeds(bridge, garden, intent: Intent) -> py_trees.behaviour.Beha
 
     Reads the weeds from the last detection (``find_weeds`` -> other_plants.yaml,
     robot mm), mounts the weeder, and for each in-bounds weed: move over it at
-    z=0 -> plunge to WEED_PLUNGE_Z -> raise. Honest per-weed log + a summary.
-    If no weeds are on record it asks for a scan first rather than guessing.
-    Full safety prefix + tick-and-verify on every move, e-stop checkpoints.
+    z=0 -> plunge to ``GardenConfig.weed_plunge_z()`` -> raise. Full safety
+    prefix + tick-and-verify on every move, e-stop checkpoints.
+
+    Refuses instead of guessing when no weeds are on record, or when this bed's
+    weeding depth hasn't been measured. A confirmed move shows where the weeder
+    went, not that a weed came out, so the log and the summary claim only that.
     """
     from growmate_pi.intent_server import find_weeds
 
@@ -776,6 +778,14 @@ def _tree_clear_weeds(bridge, garden, intent: Intent) -> py_trees.behaviour.Beha
             CheckAvailable(bridge),
             Respond("I don't have any weeds on record yet — say 'scan for weeds' "
                     "first, then ask me to clear them."),
+        )
+
+    plunge_z = garden.weed_plunge_z()
+    if plunge_z is None:
+        return _seq(
+            "Clear weeds (depth not measured)",
+            Respond("I don't know how deep to weed in this garden yet, so I "
+                    "haven't tried. The weeder's depth needs measuring first."),
         )
 
     # Detection can occasionally place a circle off-bed; only act on in-bounds
@@ -814,7 +824,7 @@ def _tree_clear_weeds(bridge, garden, intent: Intent) -> py_trees.behaviour.Beha
                 from growmate_pi.intent_server import _event_log
                 if _event_log is not None:
                     _event_log.log(
-                        event_type="weeded", plant_index=0,
+                        event_type="weeder_pass", plant_index=0,
                         plant_name=f"weed @({wx:.0f},{wy:.0f})",
                         payload={"source": "clear_weeds", "task_id": task_id,
                                  "x": wx, "y": wy})
@@ -831,18 +841,21 @@ def _tree_clear_weeds(bridge, garden, intent: Intent) -> py_trees.behaviour.Beha
             MoveTo(bridge, x=x, y=y, z=0.0, verify=True, timeout_s=MOVE_TIMEOUT_S,
                    name=f"OverWeed({i})",
                    check_mm=garden.position_verify_mm()),
-            CheckBounds(garden, x=x, y=y, z=WEED_PLUNGE_Z, name=f"CheckBounds.plunge({i})"),
-            MoveTo(bridge, x=x, y=y, z=WEED_PLUNGE_Z, verify=True,
+            CheckBounds(garden, x=x, y=y, z=plunge_z, name=f"CheckBounds.plunge({i})"),
+            MoveTo(bridge, x=x, y=y, z=plunge_z, verify=True,
                    timeout_s=MOVE_TIMEOUT_S, name=f"Plunge({i})",
                    check_mm=garden.position_verify_mm()),
             CheckBounds(garden, x=x, y=y, z=0.0, name=f"CheckBounds.raise({i})"),
             MoveTo(bridge, x=x, y=y, z=0.0, verify=True, timeout_s=MOVE_TIMEOUT_S,
                    name=f"Raise({i})",
                    check_mm=garden.position_verify_mm()),
-            LogPlantEvent(_make_log_fn(x, y), name=f"LogWeeded({i})"),
+            LogPlantEvent(_make_log_fn(x, y), name=f"LogWeederPass({i})"),
         ])
 
-    summary = f"Cleared {total} weeds."
+    spots = "weed spot" if total == 1 else "weed spots"
+    summary = (f"I ran the weeder over {total} {spots}. I can't tell whether "
+               f"{'it' if total == 1 else 'they'} came out, so please check or "
+               "scan again.")
     if skipped_oob:
         summary += f" Skipped {skipped_oob} outside the bed."
     children.append(Respond(summary, name="Summarise"))
@@ -1227,6 +1240,49 @@ def build_subtree(
     return Respond(intent.response, name=f"Unknown({a})")
 
 
+# Commands that send the robot across the bed without a MoveTo of ours: homing,
+# AURA's own plant routines, and the panorama.
+_TRAVELLING_COMMANDS = ("H_0", "P_", "I_2")
+# Reported heights within this much of the top of travel count as "up" (mm).
+_HEAD_UP_MM = 5.0
+
+
+def _travels(intent: Intent, tree: py_trees.behaviour.Behaviour) -> bool:
+    """True if ``tree`` moves the robot somewhere of its own choosing."""
+    if intent.action == "move" and "x" in (intent.params or {}):
+        return False        # exact coordinates: a person is steering
+    return any(isinstance(n, (MoveTo, EnsureTool, StowTool))
+               or (isinstance(n, PublishCmd) and n._command.startswith(_TRAVELLING_COMMANDS))
+               for n in tree.iterate())
+
+
+def _lift_first(bridge, garden) -> Optional[py_trees.behaviour.Behaviour]:
+    """Steps that raise a lowered head straight up, or None when it's up already.
+
+    A stop can leave the weeder or the soil probe in the ground. ``M x y 0``
+    moves all three axes at once, so without this the next job would drag the
+    tool through the bed.
+    """
+    at = bridge.position()
+    if at is None or None in at.values() or at["z"] >= -_HEAD_UP_MM:
+        return None
+    # A reading a hair outside the bed must not make the guard refuse to lift.
+    x = min(max(at["x"], 0.0), float(garden.workspace.get("x_max", 5691.2)))
+    y = min(max(at["y"], 0.0), float(garden.workspace.get("y_max", 2734.0)))
+    return _seq(
+        "Lift the tool first",
+        TaskBoundary("start", task_id=_uuid.uuid4().hex[:8],
+                     label="Lifting the tool clear first", total_steps=1,
+                     name="BeginTask(lift)"),
+        CheckAvailable(bridge),
+        CheckBounds(garden, x=x, y=y, z=0.0, name="CheckBounds.lift"),
+        StepNotify(1, "lifting the tool", name="Step(1/1)"),
+        MoveTo(bridge, x=x, y=y, z=0.0, verify=True, timeout_s=MOVE_TIMEOUT_S,
+               name="Raise.first", check_mm=garden.position_verify_mm()),
+        TaskBoundary("end", name="EndTask"),
+    )
+
+
 def build_tree(
     bridge: FarmBotROS2Bridge,
     garden: GardenConfig,
@@ -1239,6 +1295,8 @@ def build_tree(
       ignores every other intent in the list.
     - If there's exactly one intent, returns its subtree directly.
     - Otherwise wraps all subtrees in one Sequence (executes in order).
+    - If the head is down (after a stop, say) and a job would travel, it is
+      lifted straight up first. With the head up the trees are untouched.
     """
     if emergency:
         return _seq(
@@ -1250,9 +1308,11 @@ def build_tree(
     if not intents:
         return Respond("Nothing to do.", name="NoIntents")
 
-    if len(intents) == 1:
-        return build_subtree(bridge, garden, intents[0])
-
     children = [build_subtree(bridge, garden, i) for i in intents]
+    lift = (_lift_first(bridge, garden)
+            if any(_travels(i, c) for i, c in zip(intents, children)) else None)
+    if len(children) == 1:
+        return children[0] if lift is None else _seq(children[0].name, lift, children[0])
+
     labels = " then ".join(i.action for i in intents)
-    return _seq(labels, *children)
+    return _seq(labels, *([lift] if lift else []), *children)

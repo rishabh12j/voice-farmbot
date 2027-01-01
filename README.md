@@ -72,7 +72,7 @@ claim, not just the code.
 - Lights on/off
 - Photo, panorama, weed scan
 - Scan bed, find plants, label plants into the map
-- Clear weeds with tool handling
+- Clear weeds with tool handling (refuses until the bed's weeding depth is measured; can't confirm a weed came out)
 - Check soil sensor / moisture
 - Tool mount/unmount through `EnsureTool`
 - Emergency stop and reset

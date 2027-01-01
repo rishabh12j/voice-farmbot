@@ -10,6 +10,11 @@ Enter here, and this grabs the live gantry position from the intent server's
     into the active map), and
   * the ``farmbot.yaml`` ``tools:`` block to paste into config.
 
+``--weeder-depth`` measures how low the weeder has to go instead: with the
+weeder ON, jog it down until it just touches the soil, in three or more places.
+It prints the ``weeding:`` block to paste. Until a greenhouse has one, the robot
+refuses to clear weeds. This script only reads positions; it never moves the robot.
+
 Stdlib only (urllib) so it runs with any python, venv or system.
 
 Run on the Pi, with bringup + the intent server up and the gantry homed::
@@ -17,6 +22,7 @@ Run on the Pi, with bringup + the intent server up and the gantry homed::
     python3 tools/calibrate_tools.py
     python3 tools/calibrate_tools.py --tools soil_sensor:2,watering_nozzle:1
     python3 tools/calibrate_tools.py --pi-url http://localhost:8000
+    python3 tools/calibrate_tools.py --weeder-depth
 """
 
 from __future__ import annotations
@@ -33,6 +39,55 @@ def _get_position(base_url: str):
     return body.get("position")
 
 
+# The weeder goes this far past the deepest place it touched the soil.
+WEED_DEPTH_MM = 15.0
+MIN_TOUCHES = 3
+UNEVEN_MM = 30.0
+
+
+def plunge_depth(touches):
+    """(plunge_z, warning or None) from the heights where the weeder touched soil."""
+    if len(touches) < MIN_TOUCHES:
+        raise ValueError(f"need at least {MIN_TOUCHES} places, got {len(touches)}")
+    spread = max(touches) - min(touches)
+    warning = None
+    if spread > UNEVEN_MM:
+        warning = (f"The soil differs by {spread:.0f} mm between these places. In the "
+                   f"highest one the weeder would go {spread + WEED_DEPTH_MM:.0f} mm deep. "
+                   "Level the bed, or measure again.")
+    return round(min(touches) - WEED_DEPTH_MM, 1), warning
+
+
+def measure_weeder(base: str) -> int:
+    print("Weeder depth. Put the WEEDER on, then jog it down until the tip just touches")
+    print(f"the soil. Do this in at least {MIN_TOUCHES} places, away from plants.\n")
+    touches = []
+    while True:
+        ans = input(f"  Place {len(touches) + 1}: touching the soil? Enter = record, d = done: ")
+        if ans.strip().lower() == "d":
+            break
+        try:
+            z = (_get_position(base) or {}).get("z")
+        except Exception as exc:  # noqa: BLE001
+            print(f"  ! couldn't read /status: {exc}")
+            continue
+        if z is None:
+            print("  ! no position yet. Move the gantry once so it reports, then retry.")
+            continue
+        touches.append(float(z))
+        print(f"  recorded z={z}   (raise the weeder before moving to the next place)")
+    try:
+        depth, warning = plunge_depth(touches)
+    except ValueError as exc:
+        print(f"Nothing to paste: {exc}.")
+        return 1
+    if warning:
+        print(f"\n! {warning}")
+    print("\n===== paste into this greenhouse's config =====")
+    print(f"weeding:\n  plunge_z: {depth}")
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Capture FarmBot tool-bay positions")
     ap.add_argument("--pi-url", default="http://localhost:8000",
@@ -40,11 +95,15 @@ def main(argv=None) -> int:
     ap.add_argument("--tools",
                     default="watering_nozzle:1,soil_sensor:2,seeder:3,weeder:4",
                     help="comma list of name:index to calibrate")
+    ap.add_argument("--weeder-depth", action="store_true",
+                    help="measure how low the weeder has to go, instead of the tool bays")
     args = ap.parse_args(argv)
 
     base = args.pi_url.rstrip("/")
     if base.endswith("/intent"):
         base = base[: -len("/intent")]
+    if args.weeder_depth:
+        return measure_weeder(base)
 
     tools = []
     for item in args.tools.split(","):

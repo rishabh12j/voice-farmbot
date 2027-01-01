@@ -85,6 +85,7 @@ class GardenConfig:
         self.schedule: Dict = self.config.get("schedule", {})
         self.tools: Dict = self.config.get("tools", {})
         self.soil: Dict = self.config.get("soil", {})
+        self.weeding: Dict = self.config.get("weeding") or {}
 
         self._lookup: Dict[str, Tuple[Dict, str]] = {}
         for p in self.plants:
@@ -249,6 +250,16 @@ class GardenConfig:
             return None
         return (float(self.soil["probe_z"]),
                 float(self.soil.get("probe_offset_mm", 0.0)))
+
+    def weed_plunge_z(self) -> Optional[float]:
+        """Gantry height (mm) that puts the weeder in the soil, or None until
+        it has been measured in THIS bed (``calibrate_tools.py --weeder-depth``).
+
+        There is no default on purpose: a guess that is too high stops above
+        the weeds, and one that is too low drives the tool into the bed.
+        """
+        depth = self.weeding.get("plunge_z")
+        return None if depth is None else float(depth)
 
     def position_verify_mm(self) -> Optional[float]:
         """Tolerance (mm) for post-move position verification, or None when

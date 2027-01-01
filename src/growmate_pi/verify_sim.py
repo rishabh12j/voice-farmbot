@@ -14,8 +14,10 @@ order, the final tree status, and the aggregated TTS text. No errors.
 
 from __future__ import annotations
 
+import contextlib
 from pathlib import Path
 
+from growmate_pi import intent_server
 from growmate_pi.bt.builder import build_tree
 from growmate_pi.bt.executor import execute_tree, read_tts_text
 from growmate_pi.farmbot_ros2_bridge import FarmBotROS2Bridge
@@ -137,6 +139,18 @@ SCENARIOS: list[IntentRequest] = [
         raw_text="take the tool off",
         client_id="sim",
     ),
+    # --- weeding, with weeds on record (see _weeds_on_record) ------------------
+    IntentRequest(
+        # Nobody has measured this bed's weeding depth -> refuse, no motion.
+        intents=[Intent(action="clear_weeds", target=None, response="Clearing weeds.")],
+        raw_text="clear the weeds, depth not measured",
+        client_id="sim",
+    ),
+    IntentRequest(
+        intents=[Intent(action="clear_weeds", target=None, response="Clearing weeds.")],
+        raw_text="clear the weeds, depth measured",
+        client_id="sim",
+    ),
     # Emergency LATCHES the estop, so it stays last — anything after it would
     # abort on the latch rather than on its own merits.
     IntentRequest(
@@ -146,6 +160,27 @@ SCENARIOS: list[IntentRequest] = [
         client_id="sim",
     ),
 ]
+
+
+# Stand-ins for a camera scan and a measured bed. No config file holds a depth
+# until someone has measured it, so this one is for the simulation only.
+WEEDS = [{"x": 900.0, "y": 600.0, "radius": 10.0}, {"x": 1300.0, "y": 800.0, "radius": 10.0}]
+SIM_PLUNGE_Z = -445.0
+
+
+@contextlib.contextmanager
+def _weeds_on_record(garden: GardenConfig, raw_text: str):
+    if not raw_text.startswith("clear the weeds, depth"):
+        yield
+        return
+    find_weeds, weeding = intent_server.find_weeds, garden.weeding
+    intent_server.find_weeds = lambda: [dict(w) for w in WEEDS]
+    if raw_text.endswith("depth measured"):
+        garden.weeding = {"plunge_z": SIM_PLUNGE_Z}
+    try:
+        yield
+    finally:
+        intent_server.find_weeds, garden.weeding = find_weeds, weeding
 
 
 def main() -> int:
@@ -160,7 +195,8 @@ def main() -> int:
     for idx, req in enumerate(SCENARIOS, start=1):
         print(f"\n=== Scenario {idx}: '{req.raw_text}' ===")
         bridge.command_log.clear()
-        root = build_tree(bridge, garden, req.intents, emergency=req.emergency)
+        with _weeds_on_record(garden, req.raw_text):
+            root = build_tree(bridge, garden, req.intents, emergency=req.emergency)
         result = execute_tree(root)
         tts = read_tts_text()
 
@@ -260,6 +296,30 @@ def main() -> int:
             if cmds:
                 failures += 1
                 print(f"  -> stowing an empty UTM must publish nothing, got {cmds}")
+
+        elif req.raw_text == "clear the weeds, depth not measured":
+            if result.status != "success" or "how deep" not in tts.lower():
+                failures += 1
+                print("  -> expected clean refusal (success + \"how deep\"), "
+                      f"got {result.status} / {tts!r}")
+            if cmds:
+                failures += 1
+                print(f"  -> refusal must publish nothing, got {cmds}")
+
+        elif req.raw_text == "clear the weeds, depth measured":
+            want = [f"M {w['x']} {w['y']} {z}" for w in WEEDS for z in (0.0, SIM_PLUNGE_Z, 0.0)]
+            moves = [c for c in cmds if c.startswith("M ")]
+            if result.status != "success" or moves != want:
+                failures += 1
+                print(f"  -> expected over/plunge/raise for each weed {want}, "
+                      f"got {result.status} / {moves}")
+            if f"T_{tools['weeder']}_1" not in cmds:
+                failures += 1
+                print("  -> expected the weeder to be mounted first")
+            # The robot can't see whether a weed came out, so it mustn't say so.
+            if "cleared" in tts.lower() or "can't tell" not in tts.lower():
+                failures += 1
+                print(f"  -> claims more than it knows: {tts!r}")
 
         elif result.status == "failure":
             failures += 1

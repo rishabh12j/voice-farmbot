@@ -42,11 +42,6 @@ HOME_TIMEOUT_S = 120.0
 # only absorbs report latency, not motion time.
 POSITION_GRACE_S = 3.0
 
-# Depth (mm, negative = into soil) the weeder plunges to uproot a weed. Needs
-# FIELD CALIBRATION per bed/tool; conservative default. clear_weeds: move over
-# the weed at z=0 -> plunge to this -> raise back to z=0.
-WEED_PLUNGE_Z = -150.0
-
 # Soil sensor — Farmduino analog pin 59. The raw 0–1023 reading's polarity/scale
 # need FIELD CALIBRATION; default assumption here is "higher = drier". These
 # constants are only the fallback — per-greenhouse measured values live in the
