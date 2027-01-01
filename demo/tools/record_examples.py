@@ -15,6 +15,8 @@ import json
 import urllib.request
 from pathlib import Path
 
+from run_local import ask_ollama
+
 DEMO = Path(__file__).resolve().parents[1]
 OUT = DEMO / "web" / "public" / "examples.json"
 EXAMPLES = (
@@ -50,15 +52,11 @@ def main() -> None:
     ap.add_argument("--worker", default="http://localhost:8787")
     ap.add_argument("--ollama", metavar="MODEL", help="use this local model instead of the Worker")
     args = ap.parse_args()
-    prompt = json.loads((DEMO / "worker/src/prompt.gen.json").read_text(encoding="utf-8"))["prompt"]
 
     recorded = {}
     for text in EXAMPLES + GARDEN_EXAMPLES:
         if args.ollama:
-            reply = post("http://localhost:11434/api/chat", {
-                "model": args.ollama, "stream": False, "format": "json",
-                "messages": [{"role": "system", "content": prompt}, {"role": "user", "content": text}],
-                "options": {"temperature": 0.1, "num_predict": 400}})["message"]["content"]
+            reply = ask_ollama(text, model=args.ollama)
             model = f"{args.ollama}, run locally"
         else:
             answer = post(f"{args.worker}/api/classify", {"text": text})

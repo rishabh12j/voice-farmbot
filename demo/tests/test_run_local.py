@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import http.client
+import io
 import json
 import sys
 import tempfile
@@ -61,6 +62,23 @@ def test_other_sites_and_bad_requests_are_refused():
     assert call("POST", "/api/classify", b'{"text": "hi"}', {"Origin": "https://evil.example"})[0] == 403
     assert call("POST", "/api/nope", b"x")[0] == 404
     assert call("POST", "/api/transcribe", b"")[0] == 400
+
+
+def test_the_whole_prompt_fits():
+    """Past its window Ollama drops half the prompt without saying so."""
+    sent, real = [], run_local.urllib.request.urlopen
+
+    def fake(request, timeout):
+        sent.append(json.loads(request.data))
+        return io.BytesIO(b'{"message": {"content": "{}"}}')
+
+    run_local.urllib.request.urlopen = fake
+    try:
+        run_local.ask_ollama("water everything")
+    finally:
+        run_local.urllib.request.urlopen = real
+    options, letters = sent[0]["options"], sum(len(m["content"]) for m in sent[0]["messages"])
+    assert options.get("num_ctx", 4096) >= letters / 3.5 + options["num_predict"], (options, letters)
 
 
 def test_two_copies_cannot_share_a_port():

@@ -53,6 +53,12 @@ class GardenConfig:
         return "\n".join(lines)
 
 class OllamaClient:
+    # Tokens of prompt and answer together. Ollama's default is 4096, and past
+    # it half the prompt is dropped without a word: with the memory section on,
+    # "water everything" came back as `water` with no plant. Every call uses the
+    # same value, because changing it makes Ollama load the model again.
+    WINDOW = 8192
+
     def __init__(self, base_url="http://localhost:11434", model="gemma3:4b"):
         self.base_url, self.model = base_url, model
 
@@ -73,7 +79,7 @@ class OllamaClient:
                 {"role": "user", "content": user_message}
             ],
             "stream": False,
-            "options": {"temperature": temperature, "num_predict": max_tokens}
+            "options": {"temperature": temperature, "num_predict": max_tokens, "num_ctx": self.WINDOW}
         }
         if json_mode: payload["format"] = "json"
         try:

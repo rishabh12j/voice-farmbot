@@ -29,6 +29,7 @@ PROMPT = DEMO / "worker" / "src" / "prompt.gen.json"
 PORT = 4175
 MODEL = "gemma3:4b"
 OLLAMA = "http://localhost:11434/api/chat"
+WINDOW = 8192       # tokens. Ollama's usual 4096 is too small for the prompt: it would drop half of it
 HINT = "Commands for a garden robot: basil, lettuce, marigold, pepper, scallion, spearmint, tomato."
 MAX_BODY = 1024 * 1024
 
@@ -51,12 +52,12 @@ def listener() -> Callable[[bytes], str]:
     return transcribe
 
 
-def ask_ollama(text: str, keep: str = "2h") -> str:
+def ask_ollama(text: str, keep: str = "2h", model: str = MODEL) -> str:
     """The job in ``text``, as the model wrote it. ``keep`` is how long the
     model stays loaded: loading takes longer than the page waits for an answer."""
     prompt = json.loads(PROMPT.read_text(encoding="utf8"))["prompt"]
-    body = {"model": MODEL, "stream": False, "format": "json", "keep_alive": keep,
-            "options": {"temperature": 0.1, "num_predict": 400},
+    body = {"model": model, "stream": False, "format": "json", "keep_alive": keep,
+            "options": {"temperature": 0.1, "num_predict": 400, "num_ctx": WINDOW},
             "messages": [{"role": "system", "content": prompt}, {"role": "user", "content": text}]}
     request = urllib.request.Request(OLLAMA, json.dumps(body).encode(), {"Content-Type": "application/json"})
     with urllib.request.urlopen(request, timeout=180) as reply:
