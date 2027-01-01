@@ -45,6 +45,7 @@ export class View {
   private readonly camera = new THREE.PerspectiveCamera(38, 1, 0.05, 60);
   private readonly controls: OrbitControls;
   readonly roam: Roam;
+  private readonly room = new THREE.Box3(); // where free roam can go
   // This garden's own things: `show` replaces them.
   private world!: World;
   private mine = false; // the visitor's own, where plants come and go
@@ -113,9 +114,7 @@ export class View {
     this.controls.maxDistance = 14;
     this.controls.maxPolarAngle = Math.PI / 2 - 0.05;
     this.controls.addEventListener("start", () => (this.flying = null));
-    // Anywhere over the bed and a few metres around it, from just above the soil.
-    const room = new THREE.Box3(new THREE.Vector3(-5, -8, this.soilZ + 0.06), new THREE.Vector3(12, 10, 7));
-    this.roam = new Roam(this.camera, canvas, room, wantsToRoam);
+    this.roam = new Roam(this.camera, canvas, this.room, wantsToRoam);
     this.watchClicks(onPick);
     this.resize();
     this.look("bed", true);
@@ -159,7 +158,20 @@ export class View {
     this.addParts();
     this.bed.add(this.soil.mesh, this.plants.group);
     this.scene.add(this.bed);
+    this.fitSurroundings();
     this.sign({ thirsty: [], ripe: [] });
+  }
+
+  /** The sun's shadows and the room to roam follow the size of the bed. */
+  private fitSurroundings() {
+    const { length, width } = this.size;
+    // Anywhere over the bed and a few metres around it, from just above the soil.
+    this.room.set(new THREE.Vector3(-5, -8, this.soilZ + 0.06), new THREE.Vector3(length + 6, width + 7, 7));
+    this.sun.target.position.set(2.8 - (6 - length) / 2, 1.4 - (3 - width) / 2, -0.5);
+    this.sun.position.copy(this.sun.target.position).add(new THREE.Vector3(2.4, -4.6, 6.5));
+    const [x, y] = [length / 2 + 1, width / 2 + 1.7];
+    Object.assign(this.sun.shadow.camera, { left: -x, right: x, top: y, bottom: -y, near: 1, far: 14 });
+    this.sun.shadow.camera.updateProjectionMatrix();
   }
 
   private sign(signs: { thirsty: number[]; ripe: number[] }) {
@@ -455,13 +467,10 @@ export class View {
 
     this.scene.add(new THREE.HemisphereLight(0xeaf4ff, 0x8a7a62, dark ? 1.1 : 1.7));
     this.sun.intensity = dark ? 1.7 : 2.6;
-    this.sun.position.set(5.2, -3.2, 6);
-    this.sun.target.position.set(2.8, 1.4, -0.5);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(shadowSize * 2, shadowSize);
     this.sun.shadow.bias = -0.0004;
     this.sun.shadow.normalBias = 0.012;
-    Object.assign(this.sun.shadow.camera, { left: -4, right: 4, top: 3.2, bottom: -3.2, near: 1, far: 14 });
     this.scene.add(this.sun, this.sun.target, this.lamp);
   }
 

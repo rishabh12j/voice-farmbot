@@ -7,6 +7,7 @@ so a plant added here is a plant it can look after.
 
 from __future__ import annotations
 
+from collections import Counter
 from pathlib import Path
 from typing import Callable, List, Optional
 
@@ -91,6 +92,26 @@ class GardenSession(DemoSession):
     def spot_problem(self, x: float, y: float, moving: Optional[int] = None) -> Optional[str]:
         """Why nothing can be planted there, or None. ``moving``: the plant that is being moved."""
         return self.plot.spot_problem(x, y, moving)
+
+    def resized(self, length: float, width: float) -> dict:
+        """This garden in a bed of another size, as a saved one to open, and
+        how many of each plant won't fit. Nothing changes here: the new bed
+        needs a new scene."""
+        if self._root is not None:
+            return {"ok": False, "why": _WAIT}
+        other = Garden.read(self.save())
+        try:
+            lost = other.resize(length, width)
+        except GardenError as err:
+            return {"ok": False, "why": str(err)}
+        labels = [KINDS[p.kind].label for p in self.plot.plants.values()]
+        reach, old = other.workspace(), other.progress
+        # ``read`` numbers the plants from 1, in order.
+        moisture = [m for i, m in enumerate(old["moisture"], 1) if i not in lost]
+        weeds = [[x, y] for x, y in old["weeds"] if x <= reach["x_max"] - 100 and y <= reach["y_max"] - 50]
+        garden = other.write({**old, "growth": [p.growth for p in other.plants.values()],
+                              "moisture": moisture, "weeds": weeds})
+        return {"ok": True, "garden": garden, "lost": dict(Counter(labels[i - 1] for i in lost))}
 
     def _set(self, changes: dict) -> None:
         if not changes or any(name not in SETTINGS or name in _BED_SIZE for name in changes):

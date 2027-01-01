@@ -12,7 +12,7 @@ import json
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, NamedTuple, Optional
+from typing import Dict, List, NamedTuple, Optional
 
 import yaml
 
@@ -258,6 +258,21 @@ class Garden:
     def remove(self, index: int) -> None:
         self.find(index)
         del self.plants[index]
+
+    def resize(self, length: float, width: float) -> List[int]:
+        """Change the bed's size. Plants it no longer reaches are taken out;
+        returns their numbers."""
+        before = self.length, self.width
+        try:
+            self.set("length", length)
+            self.set("width", width)
+        except GardenError:
+            self.length, self.width = before
+            raise
+        lost = [i for i, p in self.plants.items() if self.spot_problem(p.x, p.y, moving=i)]
+        for index in lost:
+            del self.plants[index]
+        return lost
 
     def find(self, index: int) -> Plant:
         if index not in self.plants:

@@ -224,6 +224,37 @@ def test_undo_brings_back_growth_and_moisture():
     assert not rig.my()["can_undo"]
 
 
+def test_resizing_keeps_what_fits_and_how_it_was_doing():
+    rig = Rig("maynooth", weather="mild")
+    rig.s.next_morning()
+    rig.set(1, growth=0.77, moisture=0.66)
+    first = rig.s.plot.plants[1]
+    asked = json.loads(json.dumps(rig.s.resized(4.5, 2)))
+    assert asked["lost"] and sum(asked["lost"].values()) == 56 - len(json.loads(asked["garden"])["plants"])
+    assert len(rig.plants()) == 56                  # nothing has changed yet
+    small = Rig(text=asked["garden"])
+    assert (small.s.plot.length, small.s.plot.width, small.my()["day"]) == (4.5, 2, 2)
+    kept = [i for i, p in small.s.plot.plants.items() if (p.x, p.y) == (first.x, first.y)]
+    assert kept and (small.plants()[str(kept[0])]["growth"], small.s.robot.moisture[kept[0]]) == (0.77, 0.66)
+    weeds = list(small.my()["weeds"].values())
+    assert all(x <= small.my()["reach"][0] and y <= small.my()["reach"][1] for x, y in weeds)
+    assert rig.s.resized(3.3, 2)["why"]
+
+
+def test_every_size_of_bed_gets_watered():
+    """The brain fetches the probe, then swaps it for the nozzle, at every size."""
+    for length, width in ((3, 3), (6, 1.5), (4.5, 2)):
+        garden = json.loads(Rig("empty").s.share())
+        reach = Garden(length=length, width=width).workspace()
+        x, y = reach["x_max"] - 100, reach["y_max"] - 50       # the far corner
+        garden.update(length=length, width=width, plants=[["Basil", 200, 50], ["Tomato", x, y], ["Lettuce_little_gem", 200, y]])
+        rig = Rig(text=json.dumps(garden), weather="mild", day_s=600)
+        rig.set(2, moisture=0.1)
+        result = rig.finish(rig.ask("water_smart"))
+        assert result["status"] == "success" and 2 in rig.watered, (length, width, result)
+        assert rig.dry() == []
+
+
 # ---------- Days ------------------------------------------------------------
 
 

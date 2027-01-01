@@ -1,5 +1,5 @@
 /** The panel and the plant card for the visitor's own garden. */
-import type { Done, MyGarden, State, Weather } from "./brain.ts";
+import type { Done, MyGarden, Resized, State, Weather } from "./brain.ts";
 import type { Kind } from "./builder.ts";
 import { $ } from "./ui.ts";
 
@@ -13,6 +13,9 @@ export interface Actions {
   startMove(index: number): void;
   /** Start again with a ready-made garden. */
   fresh(name: string): void;
+  resized(length: number, width: number): Resized;
+  /** Carry on with this garden instead. */
+  open(garden: string): void;
   /** A link that holds this garden. */
   link(): Promise<string>;
   /** Show which plant the card is about. */
@@ -55,6 +58,8 @@ export function connect(to: Actions) {
 const hintLine = $(".hint");
 const linkBox = $(".link");
 let fresh = ""; // the ready-made garden they may want
+let resized = ""; // this garden in another size, if they agree to lose some plants
+const sizes = [...document.querySelectorAll<HTMLSelectElement>("[data-size]")]; // length, width
 
 function connectBuild() {
   $(".change").addEventListener("click", () => actions.build(true));
@@ -72,6 +77,12 @@ function connectBuild() {
       const value = choice.dataset.setting === "day_s" ? Number(choice.value) : choice.value;
       report(actions.edit("set", { [choice.dataset.setting!]: value }));
     });
+  for (const size of sizes) size.addEventListener("change", () => resize());
+  $(".resize").addEventListener("click", () => {
+    askLost(false);
+    actions.open(resized);
+  });
+  $(".keep-size").addEventListener("click", () => askLost(false));
   for (const button of document.querySelectorAll<HTMLButtonElement>("[data-fresh]"))
     button.addEventListener("click", () => {
       fresh = button.dataset.fresh!;
@@ -99,6 +110,27 @@ function connectBuild() {
   });
 }
 
+function resize() {
+  const other = actions.resized(Number(sizes[0].value), Number(sizes[1].value));
+  if (!report(other) || !other.ok) return askLost(false);
+  const lost = list(other.lost);
+  if (!lost) return actions.open(other.garden);
+  resized = other.garden;
+  put($(".lost-ask p"), `These won't fit in a bed that size: ${lost}. You can't undo it.`);
+  askLost(true);
+}
+
+function askLost(ask: boolean) {
+  $(".lost-ask").hidden = !ask;
+  if (ask) $(".resize").focus();
+  else showSize();
+}
+
+/** The bed as it is, not as they were thinking of making it. */
+function showSize() {
+  for (const size of sizes) if (my) size.value = String(my.settings[size.dataset.size!]);
+}
+
 function askFresh(ask: boolean) {
   $(".fresh-ask").hidden = !ask;
   if (ask) $(".start-again").focus();
@@ -109,6 +141,7 @@ export function showBuild(on: boolean) {
   $(".build").hidden = !on;
   linkBox.hidden = true;
   askFresh(false);
+  askLost(false);
   put($(".plot-note"), "");
   select(null);
   if (on) panel.scrollIntoView({ block: "start" });
@@ -126,7 +159,7 @@ export const showUnsaved = (unsaved: boolean) => void ($(".unsaved").hidden = !u
 export const askShared = (ask: boolean) => void ($(".shared").hidden = !ask);
 
 /** Say why something couldn't be done, where it was asked. */
-function report(done: Done): boolean {
+function report(done: { ok: true } | { ok: false; why: string }): boolean {
   put($(".plot-note"), done.ok ? "" : done.why);
   return done.ok;
 }
@@ -158,6 +191,7 @@ export function show(state: State) {
     ...[...document.querySelectorAll<HTMLSelectElement>("[data-setting]")].map((s) => [s, my!.settings[s.dataset.setting!]] as const)] as const)
     if (document.activeElement !== choice) choice.value = String(value);
   $<HTMLButtonElement>(".undo").disabled = !my.can_undo;
+  if ($(".lost-ask").hidden && !sizes.includes(document.activeElement as HTMLSelectElement)) showSize();
   showCard();
 }
 

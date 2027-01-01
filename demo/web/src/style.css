@@ -190,9 +190,9 @@ select { font: inherit; color: var(--ink); min-height: 2.75rem; padding: 0 0.6re
 h3 { font-size: 1.0625rem; font-weight: 700; margin-top: 0.4rem; }
 .soft, .unsaved { color: var(--soft); }
 .change { flex-basis: 100%; }
-.fresh-ask, .shared { display: grid; gap: 0.6rem; padding: 0.8rem 0.9rem; border-radius: 0.8rem; background: var(--leaf-tint); }
-.fresh-ask button, .shared button { flex: 1; font-weight: 650; }
-.start-again, .open-shared { background: var(--leaf); border-color: var(--leaf); color: var(--on-leaf); }
+.fresh-ask, .lost-ask, .shared { display: grid; gap: 0.6rem; padding: 0.8rem 0.9rem; border-radius: 0.8rem; background: var(--leaf-tint); }
+.fresh-ask button, .lost-ask button, .shared button { flex: 1; font-weight: 650; }
+.start-again, .resize, .open-shared { background: var(--leaf); border-color: var(--leaf); color: var(--on-leaf); }
 .plant-card .move, .plant-card .remove { display: none; }
 .building .plant-card .move, .building .plant-card .remove { display: block; }
 .building .plant-card .pick:disabled { display: none; }

@@ -53,6 +53,8 @@ export interface Answer {
   understood?: { action: string; target: string | null }[];
 }
 
+export type Resized = { ok: true; garden: string; lost: Record<string, number> } | { ok: false; why: string };
+
 /** Python itself, and what it can do without a robot. */
 export class Python {
   private constructor(
@@ -114,6 +116,8 @@ export class Brain {
   save = (): string => this.call("save");
   /** The layout and settings only. */
   share = (): string => this.call("share");
+  /** This garden in a bed of another size (m), to open, and how many of each plant won't fit. */
+  resized = (length: number, width: number): Resized => this.call("resized", length, width);
   /** Why nothing can be planted there (mm), or null. */
   spotProblem = (x: number, y: number, moving: number | null): string | null =>
     moving === null ? this.call("spot_problem", x, y) : this.call("spot_problem", x, y, moving);

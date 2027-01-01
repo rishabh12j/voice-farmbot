@@ -121,6 +121,25 @@
               <button type="button" data-kind="Tomato" aria-pressed="false">Tomato</button>
             </div>
             <div class="settings">
+              <label>Bed length
+                <select data-size="length">
+                  <option value="3">3 m</option>
+                  <option value="3.5">3.5 m</option>
+                  <option value="4">4 m</option>
+                  <option value="4.5">4.5 m</option>
+                  <option value="5">5 m</option>
+                  <option value="5.5">5.5 m</option>
+                  <option value="6">6 m</option>
+                </select>
+              </label>
+              <label>Bed width
+                <select data-size="width">
+                  <option value="1.5">1.5 m</option>
+                  <option value="2">2 m</option>
+                  <option value="2.5">2.5 m</option>
+                  <option value="3">3 m</option>
+                </select>
+              </label>
               <label>Soil
                 <select data-setting="soil">
                   <option value="loam">Loam</option>
@@ -151,6 +170,13 @@
                   <option value="slow">Slowly</option>
                 </select>
               </label>
+            </div>
+            <div class="lost-ask" hidden>
+              <p></p>
+              <div class="row">
+                <button type="button" class="resize">Take them out</button>
+                <button type="button" class="keep-size">Keep this size</button>
+              </div>
             </div>
             <h3>Start again with</h3>
             <div class="fresh">

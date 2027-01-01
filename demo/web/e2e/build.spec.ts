@@ -177,6 +177,42 @@ test("settings take effect", async ({ page }) => {
   await expect(garden(page)).toContainText("Rainy today");
 });
 
+test("a bigger bed keeps every plant, and the robot reaches its far end", async ({ page }) => {
+  test.slow();
+  await build(page);
+  await garden(page).getByLabel("Bed length").selectOption("4.5 m");
+  await expect.poll(async () => (await mine(page)).settings.length, { timeout: 30_000 }).toBe(4.5);
+  await garden(page).getByLabel("Bed width").selectOption("2 m");
+  await expect.poll(async () => (await mine(page)).settings.width, { timeout: 30_000 }).toBe(2);
+  expect(await plants(page)).toHaveLength(12);
+  await button(page, "Marigold").click();
+  await clickSoil(page, 4050, 1650);
+  await expect.poll(async () => (await plants(page)).length).toBe(13);
+  await say(page, "Water the dry marigolds"); // it goes to look, and isn't there for long
+  await expect.poll(async () => (await state(page)).position.x, { timeout: 60_000, intervals: [100] }).toBeGreaterThan(4000);
+  await expect.poll(async () => (await state(page)).result?.status, { timeout: 60_000 }).toBe("success");
+});
+
+test("a smaller bed asks before taking plants out", async ({ page }) => {
+  test.slow();
+  await build(page);
+  await button(page, "Maynooth's 56 plants").click();
+  await button(page, "Start again").click();
+  await expect.poll(async () => (await plants(page)).length, { timeout: 30_000 }).toBe(56);
+  const length = garden(page).getByLabel("Bed length");
+  await length.selectOption("3 m");
+  await expect(garden(page)).toContainText("These won't fit in a bed that size");
+  await button(page, "Keep this size").click();
+  await expect(length).toHaveValue("6");
+  expect(await plants(page)).toHaveLength(56);
+  await length.selectOption("3 m");
+  await button(page, "Take them out").click();
+  await expect.poll(async () => (await mine(page)).settings.length, { timeout: 30_000 }).toBe(3);
+  const left = await plants(page);
+  expect(left.length).toBeGreaterThan(5);
+  expect(left.every((p) => p.x <= 2591.2)).toBe(true);
+});
+
 test("each ready-made garden, after asking", async ({ page }) => {
   test.slow();
   await build(page);

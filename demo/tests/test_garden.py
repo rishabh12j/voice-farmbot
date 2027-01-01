@@ -139,6 +139,20 @@ def test_planting_moving_and_removing():
         refused(lambda: g.move(missing, 2000, 700))
 
 
+def test_resizing_says_which_plants_no_longer_fit():
+    g = Garden.ready_made("maynooth", GH1_MAP)
+    small = Garden(length=3, width=1.5)
+    too_far = [i for i, p in g.plants.items() if small.spot_problem(p.x, p.y)]
+    assert g.resize(6, 3) == []
+    lost = g.resize(3, 1.5)
+    assert lost == too_far and 0 < len(lost) < 56
+    assert (g.length, g.width, len(g.plants)) == (3, 1.5, 56 - len(lost))
+    assert Garden.read(g.write()).write() == g.write()      # still a garden that can be opened
+    for size in ((3.1, 1.5), (3, 9), ("3", 1.5), (None, None)):
+        refused(lambda: g.resize(*size))
+        assert (g.length, g.width) == (3, 1.5), size
+
+
 def test_the_bed_can_be_full():
     g = Garden.ready_made("empty", GH1_MAP)
     g.length, g.width = 6, 3

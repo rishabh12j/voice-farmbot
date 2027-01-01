@@ -456,6 +456,8 @@ function connect() {
     choose: (kind) => builder?.choose(kind),
     startMove: (index) => builder?.startMove(index),
     fresh: (name) => void enter("mine", readyMade(name)),
+    resized: (length, width) => brain!.resized(length, width),
+    open: (garden) => void enter("mine", garden),
     link: () => keep.toLink(brain!.share()),
     mark: (index) => view?.mark(index),
   });
