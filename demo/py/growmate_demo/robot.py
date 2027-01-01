@@ -18,8 +18,9 @@ from collections import deque
 from typing import Callable, Deque, Dict, Iterator, Optional, Tuple
 
 # Fastest speed across the bed and up/down, mm/s. "real" is gh1's firmware
-# setting (400 steps/s at 5 and 25 steps per mm).
-PACES = {"demo": (1000.0, 300.0), "real": (80.0, 16.0)}
+# setting (400 steps/s at 5 and 25 steps per mm). "game" is for My garden, where
+# the robot has to get round the bed in a fraction of a short day.
+PACES = {"demo": (1000.0, 300.0), "real": (80.0, 16.0), "game": (2000.0, 900.0)}
 _RAMP_S = 0.4          # time to reach full speed
 _ARRIVED_MM = 1.0
 _STOPPED_MM_S = 5.0
@@ -46,6 +47,11 @@ class _Fault(Exception):
     """The firmware would report an error (R03) and stop the sequence."""
 
 
+def reading_for(moisture: float) -> int:
+    """What the soil probe reads in soil this wet (0 to 1)."""
+    return round(_READING_DRY - moisture * (_READING_DRY - _READING_WET))
+
+
 class VirtualFarmBot:
     def __init__(self, world, garden: dict):
         self._world = world
@@ -53,6 +59,7 @@ class VirtualFarmBot:
         self._tools = {t["index"]: name for name, t in garden["tools"].items()}
         self.on_busy: Callable[[bool], None] = lambda busy: None
         self.on_uart: Callable[[str], None] = lambda line: None
+        self.on_watered: Callable[[int], None] = lambda index: None     # the plant's number
 
         self.pace = "demo"
         self.mounted_tool: Optional[str] = None
@@ -69,6 +76,7 @@ class VirtualFarmBot:
         self._pin_check_waiting = False
         self._current: Optional[Iterator[None]] = None
         self._dt = 0.0
+        self._watering: Optional[int] = None    # the plant the water is going to
 
     # ---------- What the bridge and session use ------------------------------
 
@@ -249,11 +257,28 @@ class VirtualFarmBot:
         yield from self._pause(0.1)
         setter(on)
 
+    # ---------- Plants that come and go ---------------------------------------
+
+    def plant(self, index: int, plant: dict, moisture: float) -> None:
+        """Add a plant, or change one that is there. ``plant`` is as in ``read_garden``."""
+        self._garden["plants"][index] = plant
+        self.set_moisture(index, moisture)
+
+    def unplant(self, index: int) -> None:
+        del self._garden["plants"][index], self.moisture[index]
+
+    def set_moisture(self, index: int, moisture: float) -> None:
+        self.moisture[index] = min(max(moisture, 0.0), 1.0)
+        self._world.set_soil(index, self.moisture[index])
+
     # ---------- Water and soil ------------------------------------------------
 
     def _set_pump(self, on: bool) -> None:
         self.pump_on = on
         self._world.set_water(on and self.mounted_tool == _NOZZLE)
+        if not on and self._watering is not None:
+            index, self._watering = self._watering, None
+            self.on_watered(index)
 
     def _set_light(self, on: bool) -> None:
         self.light_on = on
@@ -261,8 +286,8 @@ class VirtualFarmBot:
 
     def _nearest_plant(self, within_mm: float) -> Optional[int]:
         x, y, _ = self._world.position()
-        distance, index = min((math.hypot(p["x"] - x, p["y"] - y), i)
-                              for i, p in self._garden["plants"].items())
+        distance, index = min(((math.hypot(p["x"] - x, p["y"] - y), i)
+                               for i, p in self._garden["plants"].items()), default=(math.inf, None))
         return index if distance <= within_mm else None
 
     def _wet_soil(self, dt: float) -> None:
@@ -270,16 +295,15 @@ class VirtualFarmBot:
         if index is None or self.mounted_tool != _NOZZLE:
             return
         gain = _FULL_WATERING * dt / self._garden["plants"][index]["water_s"]
-        self.moisture[index] = min(1.0, self.moisture[index] + gain)
-        self._world.set_soil(index, self.moisture[index])
+        self.set_moisture(index, self.moisture[index] + gain)
+        self._watering = index
 
     def _soil_reading(self) -> int:
         z = self._world.position()[2]
         if self.mounted_tool != _PROBE or z > self._garden["soil_z"]:
             return _READING_AIR
         index = self._nearest_plant(_PROBE_REACH_MM)
-        moisture = _BARE_SOIL if index is None else self.moisture[index]
-        return round(_READING_DRY - moisture * (_READING_DRY - _READING_WET))
+        return reading_for(_BARE_SOIL if index is None else self.moisture[index])
 
 
 def _progress(t: float, full_speed_s: float) -> float:
