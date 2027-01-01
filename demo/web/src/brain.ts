@@ -37,6 +37,7 @@ export interface MyGarden {
   paused: boolean;
   weather: Weather;
   tomorrow: Weather;
+  reach: [x: number, y: number]; // how far the robot goes, mm
   settings: { routine: string } & Record<string, string | number>;
   plants: Record<string, Plant>;
   weeds: Record<string, [number, number]>;
@@ -81,6 +82,8 @@ export class Python {
 
   /** A garden to start from, as a saved one. */
   readyMade = (name: string): string => this.page.ready_made(name);
+  /** Whether this is a garden that can be opened. */
+  check = (garden: string): Done => JSON.parse(this.page.check(garden));
   /** MuJoCo's XML for a saved garden. `parts` is FarmBot's 3D parts. */
   sceneFor = (garden: string, parts: string): string => this.page.scene_for(garden, parts);
   /** How much memory Python has taken, in bytes. */
@@ -109,4 +112,9 @@ export class Brain {
   pause = (on: boolean) => void this.call("pause", on);
   nextMorning = (): Done => this.call("next_morning");
   save = (): string => this.call("save");
+  /** The layout and settings only. */
+  share = (): string => this.call("share");
+  /** Why nothing can be planted there (mm), or null. */
+  spotProblem = (x: number, y: number, moving: number | null): string | null =>
+    moving === null ? this.call("spot_problem", x, y) : this.call("spot_problem", x, y, moving);
 }

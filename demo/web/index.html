@@ -51,6 +51,8 @@
           <p class="growing"></p>
           <div class="row">
             <button type="button" class="pick">Pick it</button>
+            <button type="button" class="move">Move</button>
+            <button type="button" class="remove">Remove</button>
             <button type="button" class="close">Close</button>
           </div>
         </div>
@@ -66,6 +68,14 @@
             <button type="button" data-place="mine" aria-pressed="false" disabled>My garden</button>
           </div>
         </header>
+
+        <section class="shared" aria-label="A shared garden" hidden>
+          <p>Someone shared a garden with you. Opening it replaces the garden you have.</p>
+          <div class="row">
+            <button type="button" class="open-shared">Open it</button>
+            <button type="button" class="keep-mine">Keep mine</button>
+          </div>
+        </section>
 
         <section class="plot" aria-label="My garden" hidden>
           <div class="today">
@@ -92,8 +102,76 @@
                 <option value="all">Water everything</option>
               </select>
             </label>
+            <button type="button" class="change">Change the garden</button>
+          </div>
+          <div class="build" hidden>
+            <div class="build-head">
+              <h2>Change your garden</h2>
+              <button type="button" class="undo" disabled>Undo</button>
+              <button type="button" class="done">Done</button>
+            </div>
+            <p class="hint" role="status"></p>
+            <div class="kinds" role="group" aria-label="Plants to add">
+              <button type="button" data-kind="Lettuce_little_gem" aria-pressed="false">Lettuce</button>
+              <button type="button" data-kind="Basil" aria-pressed="false">Basil</button>
+              <button type="button" data-kind="Spearmint" aria-pressed="false">Spearmint</button>
+              <button type="button" data-kind="Scallion" aria-pressed="false">Scallion</button>
+              <button type="button" data-kind="Marigold" aria-pressed="false">Marigold</button>
+              <button type="button" data-kind="Mixed Pepper" aria-pressed="false">Pepper</button>
+              <button type="button" data-kind="Tomato" aria-pressed="false">Tomato</button>
+            </div>
+            <div class="settings">
+              <label>Soil
+                <select data-setting="soil">
+                  <option value="loam">Loam</option>
+                  <option value="sandy">Sandy, dries fast</option>
+                  <option value="clay">Clay, dries slowly</option>
+                </select>
+              </label>
+              <label>Weather
+                <select data-setting="weather">
+                  <option value="changing">Changing</option>
+                  <option value="mild">Mild</option>
+                  <option value="hot">Hot</option>
+                  <option value="rainy">Rainy</option>
+                </select>
+              </label>
+              <label>A day takes
+                <select data-setting="day_s">
+                  <option value="60">1 minute</option>
+                  <option value="180">3 minutes</option>
+                  <option value="300">5 minutes</option>
+                  <option value="600">10 minutes</option>
+                </select>
+              </label>
+              <label>Plants grow
+                <select data-setting="grow">
+                  <option value="quick">Quickly</option>
+                  <option value="normal">Normally</option>
+                  <option value="slow">Slowly</option>
+                </select>
+              </label>
+            </div>
+            <h3>Start again with</h3>
+            <div class="fresh">
+              <button type="button" data-fresh="salad">Salad bed</button>
+              <button type="button" data-fresh="maynooth">Maynooth's 56 plants</button>
+              <button type="button" data-fresh="empty">Empty bed</button>
+            </div>
+            <div class="fresh-ask" hidden>
+              <p>This replaces your garden. You can't undo it.</p>
+              <div class="row">
+                <button type="button" class="start-again">Start again</button>
+                <button type="button" class="keep-this">Keep mine</button>
+              </div>
+            </div>
+            <h3>Share it</h3>
+            <p class="soft">A link holds your plants and settings, and nothing about you. Whoever opens it starts on day 1.</p>
+            <button type="button" class="copy-link">Copy a link</button>
+            <label class="link" hidden>Link to this garden <input type="text" readonly /></label>
           </div>
           <p class="plot-note" role="status"></p>
+          <p class="unsaved" hidden>This browser can't save your garden. It will be gone when you close the page.</p>
         </section>
 
         <div class="talk" role="log" aria-label="Conversation" aria-live="polite"></div>

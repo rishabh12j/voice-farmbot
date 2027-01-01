@@ -1,11 +1,20 @@
 /** The panel and the plant card for the visitor's own garden. */
 import type { Done, MyGarden, State, Weather } from "./brain.ts";
+import type { Kind } from "./builder.ts";
 import { $ } from "./ui.ts";
 
 export interface Actions {
   edit(op: string, args: object): Done;
   pause(on: boolean): void;
   nextMorning(): Done;
+  /** Start or stop changing the garden. */
+  build(on: boolean): void;
+  choose(kind: Kind): void;
+  startMove(index: number): void;
+  /** Start again with a ready-made garden. */
+  fresh(name: string): void;
+  /** A link that holds this garden. */
+  link(): Promise<string>;
   /** Show which plant the card is about. */
   mark(index: number | null): void;
 }
@@ -38,7 +47,83 @@ export function connect(to: Actions) {
     if (selected !== null && report(actions.edit("harvest", { index: selected }))) select(null);
   });
   $(".plant-card .close").addEventListener("click", () => select(null));
+  connectBuild();
 }
+
+// ---- Changing the garden ----
+
+const hintLine = $(".hint");
+const linkBox = $(".link");
+let fresh = ""; // the ready-made garden they may want
+
+function connectBuild() {
+  $(".change").addEventListener("click", () => actions.build(true));
+  $(".done").addEventListener("click", () => actions.build(false));
+  $(".undo").addEventListener("click", () => {
+    const done = actions.edit("undo", {});
+    hint(done.ok ? "Undone." : done.why, !done.ok);
+  });
+  for (const button of document.querySelectorAll<HTMLButtonElement>("[data-kind]")) {
+    const name = button.textContent!.toLowerCase();
+    button.addEventListener("click", () => actions.choose({ kind: button.dataset.kind!, name: MASS.has(name) ? name : `a ${name}` }));
+  }
+  for (const choice of document.querySelectorAll<HTMLSelectElement>("[data-setting]"))
+    choice.addEventListener("change", () => {
+      const value = choice.dataset.setting === "day_s" ? Number(choice.value) : choice.value;
+      report(actions.edit("set", { [choice.dataset.setting!]: value }));
+    });
+  for (const button of document.querySelectorAll<HTMLButtonElement>("[data-fresh]"))
+    button.addEventListener("click", () => {
+      fresh = button.dataset.fresh!;
+      askFresh(true);
+    });
+  $(".start-again").addEventListener("click", () => {
+    askFresh(false);
+    actions.fresh(fresh);
+  });
+  $(".keep-this").addEventListener("click", () => askFresh(false));
+  $(".plant-card .move").addEventListener("click", () => selected !== null && actions.startMove(selected));
+  $(".plant-card .remove").addEventListener("click", () => {
+    if (selected === null) return;
+    const done = actions.edit("remove", { index: selected });
+    hint(done.ok ? "Removed." : done.why, !done.ok);
+    if (done.ok) select(null);
+  });
+  $(".copy-link").addEventListener("click", async () => {
+    const [link, box] = [await actions.link(), linkBox.querySelector("input")!];
+    box.value = link;
+    linkBox.hidden = false;
+    const copied = await navigator.clipboard?.writeText(link).then(() => true, () => false);
+    put($(".plot-note"), copied ? "Copied. Paste it wherever you like." : "Copy the link from the box.");
+    if (!copied) box.select();
+  });
+}
+
+function askFresh(ask: boolean) {
+  $(".fresh-ask").hidden = !ask;
+  if (ask) $(".start-again").focus();
+}
+
+export function showBuild(on: boolean) {
+  document.body.classList.toggle("building", on);
+  $(".build").hidden = !on;
+  linkBox.hidden = true;
+  askFresh(false);
+  put($(".plot-note"), "");
+  select(null);
+  if (on) panel.scrollIntoView({ block: "start" });
+}
+
+/** What to do next, or what's wrong with that. */
+export function hint(text: string, bad = false) {
+  put(hintLine, text);
+  hintLine.classList.toggle("bad", bad);
+}
+
+export const nameOf = (index: number) => my?.plants[index]?.label ?? "plant";
+export const reach = () => my!.reach;
+export const showUnsaved = (unsaved: boolean) => void ($(".unsaved").hidden = !unsaved);
+export const askShared = (ask: boolean) => void ($(".shared").hidden = !ask);
 
 /** Say why something couldn't be done, where it was asked. */
 function report(done: Done): boolean {
@@ -69,7 +154,10 @@ export function show(state: State) {
   put($(".picked"), list(my.tally.harvest) || "Nothing yet");
   pickAll.hidden = !ripe().length;
   put(pause, my.paused ? "Carry on" : "Pause days");
-  if (document.activeElement !== routine) routine.value = String(my.settings.routine);
+  for (const [choice, value] of [[routine, my.settings.routine],
+    ...[...document.querySelectorAll<HTMLSelectElement>("[data-setting]")].map((s) => [s, my!.settings[s.dataset.setting!]] as const)] as const)
+    if (document.activeElement !== choice) choice.value = String(value);
+  $<HTMLButtonElement>(".undo").disabled = !my.can_undo;
   showCard();
 }
 

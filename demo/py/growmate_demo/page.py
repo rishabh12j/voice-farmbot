@@ -12,7 +12,7 @@ from typing import Optional
 
 import yaml
 
-from growmate_demo.garden import Garden
+from growmate_demo.garden import Garden, GardenError
 from growmate_demo.play import GardenSession
 from growmate_demo.scene import garden_scene
 from growmate_demo.session import DemoSession
@@ -25,6 +25,15 @@ def ready_made(name: str, map_path: Path = _MAP) -> str:
     """A garden to start from, as the text of a saved one."""
     garden = Garden.ready_made(name, map_path)
     return garden.write(garden.opening())
+
+
+def check(garden_json: str) -> str:
+    """Whether this is a garden that can be opened, and if not, why not."""
+    try:
+        Garden.read(garden_json)
+    except GardenError as err:
+        return json.dumps({"ok": False, "why": str(err)})
+    return json.dumps({"ok": True})
 
 
 def scene_for(garden_json: str, parts_json: str) -> str:

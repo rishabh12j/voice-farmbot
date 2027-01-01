@@ -88,6 +88,10 @@ class GardenSession(DemoSession):
         self.plot.save_map(self._map)
         return {"ok": True, "index": index}
 
+    def spot_problem(self, x: float, y: float, moving: Optional[int] = None) -> Optional[str]:
+        """Why nothing can be planted there, or None. ``moving``: the plant that is being moved."""
+        return self.plot.spot_problem(x, y, moving)
+
     def _set(self, changes: dict) -> None:
         if not changes or any(name not in SETTINGS or name in _BED_SIZE for name in changes):
             raise GardenError(_ODD)
@@ -218,6 +222,7 @@ class GardenSession(DemoSession):
 
     def state(self) -> dict:
         plot, season = self.plot, self.season
+        reach = plot.workspace()
         plants = {}
         for index, p in plot.plants.items():
             moisture = self.robot.moisture[index]
@@ -228,6 +233,7 @@ class GardenSession(DemoSession):
         return {**super().state(), "my": {
             "day": season.day, "hour": round(season.hour, 2), "paused": self._paused,
             "weather": season.weather_on(season.day), "tomorrow": season.weather_on(season.day + 1),
+            "reach": [reach["x_max"], reach["y_max"]],
             "settings": {name: getattr(plot, name) for name in SETTINGS},
             "plants": plants,
             "weeds": {str(i): list(at) for i, at in season.weeds.items()},

@@ -183,6 +183,20 @@ def test_nonsense_edits_are_refused():
     assert rig.s.save() == before
 
 
+def test_a_spot_can_be_checked_before_planting():
+    rig = Rig()
+    before = rig.s.save()
+    assert rig.s.spot_problem(2400, 620) is None
+    assert "lettuce" in rig.s.spot_problem(650, 300) and rig.s.spot_problem(650, 300, 1) is None     # plant 1 is moving there
+    assert rig.s.spot_problem(50, 300) and rig.s.save() == before
+
+
+def test_a_garden_can_be_checked_before_opening():
+    good = json.loads(page.check(Rig().s.share()))
+    bad = json.loads(page.check("hello"))
+    assert good == {"ok": True} and not bad["ok"] and bad["why"].endswith(".")
+
+
 def test_harvest_needs_a_full_grown_plant():
     rig = Rig()
     rig.set(1, growth=0.99)

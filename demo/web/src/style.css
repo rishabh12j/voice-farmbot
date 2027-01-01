@@ -171,6 +171,33 @@ select { font: inherit; color: var(--ink); min-height: 2.75rem; padding: 0 0.6re
 .plant-card .row > * { flex: 1; min-height: 2.75rem; }
 .pick:enabled { background: var(--leaf); border-color: var(--leaf); color: var(--on-leaf); font-weight: 650; }
 
+/* Changing the garden takes the place of everything else in the panel. */
+.building .panel > :not(header, .plot, .shared), .building .today, .building .dayline, .building .plot dl, .building .plot-controls { display: none; }
+.build { display: grid; gap: 0.7rem; }
+.build-head { display: flex; align-items: center; gap: 0.6rem; }
+.build-head h2 { flex: 1; font-size: 1.2rem; }
+.done { background: var(--leaf); border-color: var(--leaf); color: var(--on-leaf); font-weight: 650; }
+.hint { min-height: 2.9em; }
+.hint.bad { color: var(--stop); font-weight: 650; }
+.hint.bad::before { content: "✕ "; }
+.kinds, .fresh { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.kinds button { padding-inline: 0.75rem; background: var(--leaf-tint); border-color: transparent; }
+.kinds button[aria-pressed="true"] { background: var(--leaf); color: var(--on-leaf); font-weight: 650; }
+.settings { display: grid; grid-template-columns: 1fr 1fr; gap: 0.6rem; }
+.settings label, .link { display: grid; gap: 0.2rem; color: var(--soft); }
+.settings select { width: 100%; min-width: 0; }
+.link input { width: 100%; min-height: 2.75rem; padding: 0 0.7rem; border: 1px solid var(--soft); border-radius: 0.6rem; background: var(--paper); color: var(--ink); }
+h3 { font-size: 1.0625rem; font-weight: 700; margin-top: 0.4rem; }
+.soft, .unsaved { color: var(--soft); }
+.change { flex-basis: 100%; }
+.fresh-ask, .shared { display: grid; gap: 0.6rem; padding: 0.8rem 0.9rem; border-radius: 0.8rem; background: var(--leaf-tint); }
+.fresh-ask button, .shared button { flex: 1; font-weight: 650; }
+.start-again, .open-shared { background: var(--leaf); border-color: var(--leaf); color: var(--on-leaf); }
+.plant-card .move, .plant-card .remove { display: none; }
+.building .plant-card .move, .building .plant-card .remove { display: block; }
+.building .plant-card .pick:disabled { display: none; }
+.building .plant-card .row { flex-wrap: wrap; }
+
 /* ---- Controls: always on screen ---- */
 .controls {
   grid-area: controls; display: grid; gap: 0.6rem;
@@ -227,6 +254,10 @@ svg { width: 1.5rem; height: 1.5rem; fill: none; stroke: currentColor; stroke-wi
   .talk { max-height: 11rem; }
   .busy header, .busy .work-note, .busy .plot-controls, .busy .plot dl { display: none; }
   .places { margin-top: 0.5rem; }
+  .building header { display: none; }
+  .hint { min-height: 1.45em; }
+  .build-head h2 { font-size: 1.05rem; }
+  .build-head button { padding-inline: 0.7rem; }
   .plant-card { top: 3.4rem; right: 0.5rem; width: 13.5rem; padding: 0.6rem 0.8rem 0.7rem; }
   .plant-card .growing { font-size: 0.95rem; }
   .busy .talk { max-height: 6.2rem; }

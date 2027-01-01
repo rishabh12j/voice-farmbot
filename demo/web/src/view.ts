@@ -28,6 +28,14 @@ const [PLANE, SPHERE, CAPSULE, CYLINDER, MESH] = [0, 2, 3, 5, 7];
 const SMOOTH = Math.cos((38 * Math.PI) / 180);
 
 export type Camera = "bed" | "robot" | "free";
+/** Something not planted there yet: a new plant (number 0), or one on the move. */
+export interface Draft {
+  index: number;
+  kind?: string;
+  x: number; // mm
+  y: number;
+  ok: boolean;
+}
 const CLICK_PX = 6; // a pointer that moves further is a drag
 const FINGER_PX = 24; // how close to a small plant still counts as on it
 
@@ -49,6 +57,8 @@ export class View {
   private soilZ = 0;
   private size = { length: 6, width: 3 }; // m
   private marked: number | null = null;
+  private planted = new Map<number, Planted>();
+  private drafted: Draft | null = null;
   private signs: { thirsty: number[]; ripe: number[] } = { thirsty: [], ripe: [] }; // over which plants
   private readonly thirsty = thirstySign();
   private readonly ripe = ripeSign();
@@ -56,6 +66,7 @@ export class View {
     new THREE.RingGeometry(0.105, 0.125, 48),
     new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9 }),
   );
+  private readonly target = new THREE.Mesh(this.ring.geometry, new THREE.MeshBasicMaterial({ transparent: true, depthTest: false }));
   private readonly drops: THREE.InstancedMesh;
   private readonly led = new THREE.MeshStandardMaterial({ color: 0xf4f4ea, roughness: 0.4 });
   private readonly lamp = new THREE.PointLight(0xffe9c4, 0, 3.5, 1.2);
@@ -72,8 +83,8 @@ export class View {
     private readonly files: GardenFiles,
     /** Someone pressed a walking key, so wants to roam. */
     wantsToRoam: () => void,
-    /** Someone clicked or tapped: on this plant, or on none. */
-    onPick: (index: number | null) => void,
+    /** Someone clicked or tapped the soil at a spot (mm), on this plant or on none. */
+    onPick: (index: number | null, spot: { x: number; y: number } | null) => void,
   ) {
     const phone = matchMedia("(max-width: 820px)").matches;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -84,7 +95,8 @@ export class View {
 
     this.build(world, false);
     this.addSurroundings(phone ? 1024 : 2048);
-    this.scene.add(this.ring, this.thirsty.points, this.ripe.points);
+    this.target.renderOrder = 1; // over the soil
+    this.scene.add(this.ring, this.target, this.thirsty.points, this.ripe.points);
     this.drops = new THREE.InstancedMesh(
       new THREE.SphereGeometry(0.0055, 8, 6),
       new THREE.MeshStandardMaterial({ color: 0x8fd0f5, roughness: 0.1, transparent: true, opacity: 0.85 }),
@@ -126,7 +138,8 @@ export class View {
   }
 
   private build(world: World, mine: boolean) {
-    Object.assign(this, { world, mine, bed: new THREE.Group(), moving: [], parts: [], marked: null });
+    Object.assign(this, { world, mine, bed: new THREE.Group(), moving: [], parts: [], marked: null, drafted: null, planted: new Map() });
+    this.target.visible = false;
     this.head = world.id("body", "utm");
     const bed = world.id("geom", "bed_soil");
     const [at, half] = [world.data.geom_xpos, world.model.geom_size];
@@ -162,12 +175,66 @@ export class View {
   /** What's growing in the visitor's own garden right now. */
   tend({ my, moisture }: State) {
     if (!my || !this.mine) return;
-    const planted = new Map(Object.entries(my.plants).map(([index, p]): [number, Planted] =>
+    this.planted = new Map(Object.entries(my.plants).map(([index, p]): [number, Planted] =>
       [Number(index), { x: p.x / 1000, y: p.y / 1000, look: lookOf(this.files, Number(index), p.kind), growth: p.growth, droop: p.droop }]));
-    this.plants.show(planted);
-    this.soil.show(planted, Object.entries(moisture).map(([index, wet]) => [Number(index), wet]));
+    this.showPlants();
+    this.soil.show(this.planted, Object.entries(moisture).map(([index, wet]) => [Number(index), wet]));
     const which = (is: (p: Plant) => boolean) => Object.entries(my.plants).filter(([, p]) => is(p)).map(([index]) => Number(index));
     this.sign({ thirsty: which((p) => p.dry && !p.ready), ripe: which((p) => p.ready) });
+  }
+
+  /** Show something where it would go, or stop showing it. */
+  draft(draft: Draft | null) {
+    if (!draft && !this.drafted) return;
+    this.drafted = draft;
+    this.showPlants();
+  }
+
+  private showPlants() {
+    const draft = this.drafted;
+    const plants = new Map(this.planted);
+    if (draft) {
+      const was = plants.get(draft.index);
+      if (was || (draft.kind && draft.ok)) {
+        const plant = was ?? { look: lookOf(this.files, draft.index, draft.kind!), growth: 0, droop: 0 };
+        plants.set(draft.index, { ...plant, x: draft.x / 1000, y: draft.y / 1000 });
+      }
+      this.target.position.set(draft.x / 1000, draft.y / 1000, this.soilZ + 0.014);
+      this.target.material.color.set(draft.ok ? 0x9be8a8 : 0xff5a47);
+    }
+    this.target.visible = Boolean(draft);
+    this.plants.show(plants);
+  }
+
+  /** Keep the camera where it is, whatever the pointer does. */
+  still(on: boolean) {
+    this.roam.still = on;
+    this.controls.enabled = !on && !this.roam.on;
+  }
+
+  /** The soil at a point on the canvas (CSS pixels), in mm. */
+  soilAt(x: number, y: number): { x: number; y: number } | null {
+    const at = new THREE.Vector2((x / this.canvas.clientWidth) * 2 - 1, 1 - (y / this.canvas.clientHeight) * 2);
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(at, this.camera);
+    const hit = ray.ray.intersectPlane(new THREE.Plane(UP, -this.soilZ), new THREE.Vector3());
+    return hit && { x: hit.x * 1000, y: hit.y * 1000 };
+  }
+
+  /** Where a spot on the soil (mm) is on the canvas, in CSS pixels. */
+  soilSpot = (x: number, y: number) => this.onScreen(new THREE.Vector3(x / 1000, y / 1000, this.soilZ));
+
+  /** Where a plant stands, in mm. */
+  spotOf(index: number): { x: number; y: number } | null {
+    const plant = this.planted.get(index);
+    return plant ? { x: plant.x * 1000, y: plant.y * 1000 } : null;
+  }
+
+  /** "Ahead" and "right", as seen now, along the sides of the bed. */
+  along(ahead: number, right: number): [x: number, y: number] {
+    const { x, y } = this.roam.facing();
+    const [ax, ay] = Math.abs(x) > Math.abs(y) ? [Math.sign(x), 0] : [0, Math.sign(y)];
+    return [ax * ahead + ay * right, ay * ahead - ax * right];
   }
 
   /** Put a ring around a plant, or none. */
@@ -184,18 +251,18 @@ export class View {
   /** Where the sign over a plant is, if it has one. */
   signSpot = (index: number) => this.onScreen(this.over(index, this.plants.heights().get(index)!));
 
-  private watchClicks(onPick: (index: number | null) => void) {
+  private watchClicks(onPick: (index: number | null, spot: { x: number; y: number } | null) => void) {
     let down: PointerEvent | null = null;
     this.canvas.addEventListener("pointerdown", (event) => (down = event.isPrimary && event.button === 0 ? event : null));
     this.canvas.addEventListener("pointerup", (event) => {
       if (down?.pointerId === event.pointerId && Math.hypot(event.clientX - down.clientX, event.clientY - down.clientY) < CLICK_PX)
-        onPick(this.plantAt(event.offsetX, event.offsetY));
+        onPick(this.plantAt(event.offsetX, event.offsetY), this.soilAt(event.offsetX, event.offsetY));
       down = null;
     });
   }
 
   /** The plant at a point on the canvas, in CSS pixels. */
-  private plantAt(x: number, y: number): number | null {
+  plantAt(x: number, y: number): number | null {
     let [best, nearest] = [null as number | null, 1];
     const metre = this.canvas.clientHeight / (2 * Math.tan((this.camera.fov * Math.PI) / 360)); // in pixels, at 1 m
     const signed = new Set([...this.signs.thirsty, ...this.signs.ripe]);

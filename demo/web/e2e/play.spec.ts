@@ -268,7 +268,7 @@ test("without 3D graphics my garden can still be played", async ({ page }) => {
 test("on a phone, my garden, STOP and the picture all fit", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 780 });
   await openMine(page);
-  for (const box of [button(page, "Stop"), page.locator("canvas"), garden(page).getByText("Day 1")])
+  for (const box of [button(page, "Stop"), page.locator("canvas"), garden(page).getByRole("heading", { name: "Day 1" })])
     await expect(box).toBeInViewport({ ratio: 0.9 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)).toBe(false);
   await say(page, "How is the basil doing?");

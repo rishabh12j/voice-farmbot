@@ -3,6 +3,8 @@ import "./style.css";
 
 import { classify, explain, explainUnheard, transcribe } from "./api.ts";
 import { type Answer, type Brain, type Done, Python, type State } from "./brain.ts";
+import { Builder } from "./builder.ts";
+import * as keep from "./keep.ts";
 import * as plot from "./mygarden.ts";
 import { loadGarden } from "./plants.ts";
 import * as ui from "./ui.ts";
@@ -62,6 +64,7 @@ function reply(text: string) {
 async function ask(text: string) {
   text = text.trim();
   if (!brain || !text) return;
+  setBuilding(false); // the robot needs time to pass
   hush();
   ui.addLine("you", text);
   if (pending && YES.test(text)) return confirm(true);
@@ -212,6 +215,7 @@ function refresh() {
     lastNote = note.id;
     reply(note.text);
   }
+  if (state.my && state.my.day !== savedDay) save(); // a new morning
   view?.tend(state);
   plot.show(state);
   ui.showState(state, moving ? "moving" : mic?.stage ?? (thinking ? "thinking" : null));
@@ -221,8 +225,16 @@ function refresh() {
 
 type Place = "maynooth" | "mine";
 let place: Place = "maynooth";
-let kept: string | null = null; // the visitor's garden, while they are at Maynooth
+let kept: string | null = null; // the visitor's garden, as last saved
+let savedDay = 0;
 let moving = false;
+
+function save() {
+  if (place !== "mine" || !brain) return;
+  kept = brain.save();
+  savedDay = brain.state().my!.day;
+  plot.showUnsaved(!keep.saveGarden(kept));
+}
 
 const text = async (file: string) => {
   const response = await fetch(GEN + file);
@@ -246,8 +258,9 @@ async function enter(to: Place, saved?: string) {
   try {
     const file = await once(to === "mine" ? "parts.json" : "scene.xml");
     await new Promise((painted) => setTimeout(painted, 50));
-    if (place === "mine") kept = brain.save();
-    const garden = to === "mine" ? (saved ?? kept ?? python.readyMade("salad")) : undefined;
+    save();
+    const first = to === "mine" && !saved && !kept;
+    const garden = to === "mine" ? (saved ?? kept ?? readyMade("salad")) : undefined;
     const next = await World.load(garden ? python.sceneFor(garden, file) : file);
     // Nothing waits from here on, so nobody sees half a garden.
     leave();
@@ -260,7 +273,13 @@ async function enter(to: Place, saved?: string) {
     const examples = (to === "mine" ? recorded.garden : recorded.examples).map((e) => e.text);
     ui.showExamples(examples, ask);
     ui.input.placeholder = examples[0];
-    if (to === "mine" && !saved && !kept) reply("This is your garden. Ask me to water the dry ones, or press Next morning to watch it grow.");
+    applyPause();
+    save();
+    if (damaged && to === "mine") {
+      damaged = false;
+      reply("I couldn't read your saved garden, so here is a new one.");
+    }
+    else if (first) reply("This is your garden. Ask me to water the dry ones, or press Next morning to watch it grow.");
   } catch (err) {
     console.error(err);
     reply(to === "mine" ? "My garden didn't load. Check your connection, then try again." : "The Maynooth garden didn't load. Check your connection, then try again.");
@@ -268,7 +287,58 @@ async function enter(to: Place, saved?: string) {
   moving = false;
   ui.press("place", place);
   document.body.dataset.place = place;
+  keep.savePlace(place);
   refresh();
+}
+
+/** A garden to start from, with weather and weeds of its own. */
+function readyMade(name: string): string {
+  const garden = JSON.parse(python!.readyMade(name));
+  garden.seed = Math.floor(Math.random() * 2 ** 31);
+  return JSON.stringify(garden);
+}
+
+// ---- Changing it ----
+
+let builder: Builder | null = null; // needs the 3D view
+let building = false;
+let paused = false; // by the visitor; days also wait while they build
+let damaged = false; // the saved garden couldn't be read
+
+const applyPause = () => place === "mine" && brain?.pause(paused || building);
+
+function setBuilding(on: boolean) {
+  if (on === building) return;
+  building = on;
+  plot.showBuild(on);
+  if (on) builder ? builder.start() : plot.hint("Planting needs the 3D view, which is turned off in this browser.");
+  else builder?.stop();
+  applyPause();
+  refresh();
+}
+
+// ---- Links ----
+
+let shared = ""; // a garden someone sent, until the visitor decides
+
+async function openLink() {
+  const garden = await keep.fromLink();
+  if (garden === null) return false;
+  if (!python!.check(garden).ok) {
+    if (kept && place !== "mine") await enter("mine");
+    reply("That link doesn't have a garden I can open. It may have been cut short.");
+  } else if (kept) {
+    shared = garden;
+    plot.askShared(true);
+    ui.$(".shared").scrollIntoView({ block: "nearest" });
+  } else await enter("mine", garden);
+  return true;
+}
+
+async function answerShared(open: boolean) {
+  plot.askShared(false);
+  if (open) await enter("mine", shared);
+  else if (place !== "mine") await enter("mine");
 }
 
 /** Drop everything that belongs to the garden we're in. */
@@ -279,6 +349,8 @@ function leave() {
   hush();
   dropQuestion();
   plot.select(null);
+  if (building) builder?.start(); // nothing chosen any more
+  paused = false;
   brain!.close();
   world.free();
   brain = null;
@@ -290,6 +362,7 @@ function leave() {
 /** Do something to the visitor's garden, and show it at once. */
 const changing = (change: (brain: Brain) => Done): Done => {
   const done: Done = brain ? change(brain) : { ok: false, why: "" };
+  if (done.ok) save();
   refresh();
   return done;
 };
@@ -346,6 +419,7 @@ function connect() {
   offerAloud();
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) return;
+    save(); // a phone may not bring the page back
     hush();
     if (mic && mic.stage !== "reading") cancelTalk(); // nobody expects to be heard from another tab
   });
@@ -366,17 +440,29 @@ function connect() {
   }
   ui.choices("pace", (v) => brain?.setPace((pace = v)));
   ui.choices("rate", (v) => (rate = Number(v)));
-  ui.choices("place", (v) => v !== place && void enter(v as Place));
+  ui.choices("place", (v) => {
+    setBuilding(false);
+    if (v !== place) void enter(v as Place);
+  });
   plot.connect({
     edit: (op, args) => changing((b) => b.edit(op, args)),
     nextMorning: () => changing((b) => b.nextMorning()),
     pause: (on) => {
-      brain?.pause(on);
+      paused = on;
+      applyPause();
       refresh();
     },
+    build: setBuilding,
+    choose: (kind) => builder?.choose(kind),
+    startMove: (index) => builder?.startMove(index),
+    fresh: (name) => void enter("mine", readyMade(name)),
+    link: () => keep.toLink(brain!.share()),
     mark: (index) => view?.mark(index),
   });
   ui.showExamples(recorded.examples.map((e) => e.text), ask);
+  ui.$(".open-shared").addEventListener("click", () => void answerShared(true));
+  ui.$(".keep-mine").addEventListener("click", () => void answerShared(false));
+  addEventListener("hashchange", () => python && void openLink());
 }
 
 /** From the canvas's corner to the page's. */
@@ -391,7 +477,21 @@ async function start() {
   const [scene, garden] = await Promise.all([World.load(once("scene.xml")), loadGarden(`${GEN}plants/`)]);
   world = scene;
   try {
-    view = new View(ui.$<HTMLCanvasElement>("canvas"), world, garden, () => ui.$('[data-view="free"]').click(), plot.select);
+    const canvas = ui.$<HTMLCanvasElement>("canvas");
+    view = new View(canvas, world, garden, () => ui.$('[data-view="free"]').click(),
+      (index, spot) => (building ? builder!.click(spot, index) : plot.select(index)));
+    builder = new Builder(view, canvas, {
+      problem: ({ x, y }, index) => brain?.spotProblem(x, y, index) ?? null,
+      add: (kind, { x, y }) => changing((b) => b.edit("add", { kind, x, y })),
+      move: (index, { x, y }) => changing((b) => b.edit("move", { index, x, y })),
+      select: plot.select,
+      nameOf: plot.nameOf,
+      hint: plot.hint,
+      chose: (kind) => ui.press("kind", kind ?? ""),
+      reach: plot.reach,
+      robotWorks: () => Boolean(state?.running),
+      done: () => setBuilding(false),
+    });
   } catch (err) {
     console.warn(err);
     const note = ui.$(".no-3d");
@@ -410,13 +510,17 @@ async function start() {
     garden: () => view?.garden(),
     camera: () => view?.where(),
     spot: (index: number) => onPage(view!.spot(index)!),
+    soil: (x: number, y: number) => onPage(view!.soilSpot(x, y)),
     signSpot: (index: number) => onPage(view!.signSpot(index)),
     save: () => brain!.save(),
     load: (saved: string) => enter("mine", saved),
     memory: () => ({ ...view?.memory(), mujoco: world.memory(), python: python!.memory() }),
   };
+  kept = keep.savedGarden();
+  if (kept && !python.check(kept).ok) [kept, damaged] = [null, true];
   ui.setReady("true");
   refresh();
+  if (!(await openLink()) && kept && keep.lastPlace() === "mine") await enter("mine");
 }
 
 start().catch((err) => {

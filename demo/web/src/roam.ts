@@ -19,6 +19,7 @@ const STEP_S = 0.25; // one press of an on-screen arrow from the keyboard
 
 export class Roam {
   on = false;
+  still = false; // a drag on the garden means something else just now
   private yaw = 0;
   private pitch = 0;
   private readonly going = new Map<string, Way>(); // what's held down, and where it goes
@@ -92,7 +93,7 @@ export class Roam {
 
   private press = (event: PointerEvent) => {
     this.canvas.focus({ preventScroll: true }); // so the keys walk, not type
-    if (!this.on) return;
+    if (!this.on || this.still) return;
     this.canvas.setPointerCapture(event.pointerId);
     this.fingers.set(event.pointerId, { x: event.clientX, y: event.clientY });
   };
