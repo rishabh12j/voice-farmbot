@@ -228,6 +228,7 @@ let place: Place = "maynooth";
 let kept: string | null = null; // the visitor's garden, as last saved
 let savedDay = 0;
 let moving = false;
+let after: (() => void) | null = null; // where to go once that's done
 
 function save() {
   if (place !== "mine" || !brain) return;
@@ -252,7 +253,11 @@ function once(file: string): Promise<string> {
 
 /** Go to a garden. `saved`: this garden of the visitor's, instead of the one they left. */
 async function enter(to: Place, saved?: string) {
-  if (!python || !brain || moving) return;
+  if (!python || !brain) return;
+  if (moving) {
+    after = () => void enter(to, saved); // the last one asked for counts
+    return;
+  }
   moving = true;
   refresh();
   try {
@@ -289,6 +294,9 @@ async function enter(to: Place, saved?: string) {
   document.body.dataset.place = place;
   keep.savePlace(place);
   refresh();
+  const then = after;
+  after = null;
+  then?.();
 }
 
 /** A garden to start from, with weather and weeds of its own. */
@@ -369,6 +377,7 @@ function leave() {
 
 /** Do something to the visitor's garden, and show it at once. */
 const changing = (change: (brain: Brain) => Done): Done => {
+  if (moving) return { ok: false, why: "The garden is still getting ready. Try again in a moment." }; // it would be lost
   const done: Done = brain ? change(brain) : { ok: false, why: "" };
   if (done.ok) save();
   refresh();

@@ -62,7 +62,7 @@ export function connect(to: Actions) {
 const hintLine = $(".hint");
 const linkBox = $(".link");
 let fresh = ""; // the ready-made garden they may want
-let resized = ""; // this garden in another size, if they agree to lose some plants
+let warned = ""; // the plants they've been told a smaller bed would lose
 const sizes = [...document.querySelectorAll<HTMLSelectElement>("[data-size]")]; // length, width
 
 function connectBuild() {
@@ -82,10 +82,7 @@ function connectBuild() {
       report(actions.edit("set", { [choice.dataset.setting!]: value }));
     });
   for (const size of sizes) size.addEventListener("change", () => resize());
-  $(".resize").addEventListener("click", () => {
-    askLost(false);
-    actions.open(resized);
-  });
+  $(".resize").addEventListener("click", () => resize(true));
   $(".keep-size").addEventListener("click", () => askLost(false));
   for (const button of document.querySelectorAll<HTMLButtonElement>("[data-fresh]"))
     button.addEventListener("click", () => {
@@ -125,12 +122,17 @@ function connectBuild() {
   });
 }
 
-function resize() {
+/** Change to the chosen size. Worked out again when they agree, since they may
+ * have moved or planted something after being asked. */
+function resize(agreed = false) {
   const other = actions.resized(Number(sizes[0].value), Number(sizes[1].value));
   if (!report(other) || !other.ok) return askLost(false);
   const lost = list(other.lost);
-  if (!lost) return actions.open(other.garden);
-  resized = other.garden;
+  if (!lost || (agreed && lost === warned)) {
+    $(".lost-ask").hidden = true;
+    return actions.open(other.garden);
+  }
+  warned = lost;
   put($(".lost-ask p"), `These won't fit in a bed that size: ${lost}. You can't undo it.`);
   askLost(true);
 }

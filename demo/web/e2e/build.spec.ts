@@ -213,6 +213,39 @@ test("a smaller bed asks before taking plants out", async ({ page }) => {
   expect(left.every((p) => p.x <= 2591.2)).toBe(true);
 });
 
+test("a plant moved out of the way isn't taken out with the others", async ({ page }) => {
+  await build(page);
+  await page.evaluate(() => {
+    const growmate = (window as any).growmate;
+    const garden = JSON.parse(growmate.save());
+    garden.length = 3.5;
+    garden.plants.push(["Tomato", 3000, 620]);
+    garden.progress.growth.push(0.5);
+    garden.progress.moisture.push(0.5);
+    return growmate.load(JSON.stringify(garden));
+  });
+  await expect.poll(async () => (await plants(page)).length, { timeout: 30_000 }).toBe(13);
+  await garden(page).getByLabel("Bed length").selectOption("3 m");
+  await expect(garden(page)).toContainText("These won't fit in a bed that size: 1 tomato.");
+  await drag(page, await soil(page, 3000, 620), await soil(page, 2400, 620));
+  await expect.poll(async () => near((await plants(page))[12], 2400, 620)).toBe(true);
+  await button(page, "Take them out").click();
+  await expect.poll(async () => (await mine(page)).settings.length, { timeout: 30_000 }).toBe(3);
+  expect(await plants(page)).toHaveLength(13);
+});
+
+test("with the keyboard, the bed ends up the size that was chosen", async ({ page }) => {
+  await build(page);
+  const length = garden(page).getByLabel("Bed length");
+  await length.focus();
+  for (const _ of [1, 2, 3]) await page.keyboard.press("ArrowDown"); // faster than a bed loads
+  await expect(length).toHaveValue("4.5");
+  await expect.poll(async () => (await mine(page)).settings.length, { timeout: 30_000 }).toBe(4.5);
+  await page.waitForTimeout(2_000); // nothing else was waiting
+  expect([(await mine(page)).settings.length, await length.inputValue()]).toEqual([4.5, "4.5"]);
+  expect(await plants(page)).toHaveLength(12);
+});
+
 test("each ready-made garden, after asking", async ({ page }) => {
   test.slow();
   await build(page);
