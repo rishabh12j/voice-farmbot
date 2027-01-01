@@ -32,6 +32,13 @@ The LLM output is deliberately small:
 
 It never emits command strings, code, behaviour-tree structure, or plans.
 
+## Try the demo
+
+`demo/` runs GrowMate in a web page with a simulated FarmBot: the same behaviour
+trees and safety checks, in Maynooth's garden or in one you plan yourself. See
+[demo/README.md](demo/README.md). It is a demonstration, not part of the
+evaluation below.
+
 ## Safety Contract
 
 Every robot-touching action is built in Python with the guard chain:
@@ -63,6 +70,7 @@ claim, not just the code.
 | `src/farmbot_*`, `src/map_handler/`, `src/camera_handler/` | AURA FarmBot ROS2 stack. GrowMate edits here are minimal bugfixes only. |
 | `launch/greenhouse.launch.py` | One-command greenhouse launch. |
 | `tools/` | Calibration, eval harness + corpus, stress test, contract tests, per-greenhouse seed maps. |
+| `demo/` | The simulation in a web page, its tests, and a tool that runs a garden for many days. |
 | `documentation/` | Thesis argument, evaluation record, related-work dossiers, submitted paper, AURA command references. |
 
 ## Current Capabilities

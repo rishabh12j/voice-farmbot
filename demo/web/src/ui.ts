@@ -32,7 +32,11 @@ export function addLine(who: "you" | "robot" | "note", text: string) {
   line.scrollIntoView({ block: "nearest" }); // on a phone the conversation can be below the fold
 }
 
-export const clearTalk = () => talk.replaceChildren();
+/** Forget the conversation. */
+export function clearTalk() {
+  talk.replaceChildren();
+  chose.hidden = true;
+}
 
 /** The commands to try: another garden has other plants. */
 export function showExamples(texts: string[], pick: (text: string) => void) {

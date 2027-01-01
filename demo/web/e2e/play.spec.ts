@@ -202,6 +202,7 @@ test("going to Maynooth and back keeps my garden, and Maynooth still works", asy
   const back = await mine(page);
   expect([back.day, Object.keys(back.plants).length, back.tally.harvest]).toEqual([2, 11, { lettuce: 1 }]);
   expect((await state(page)).result).toBeNull();
+  await expect(page.getByText("The AI chose")).toBeHidden(); // that was in the other garden
 });
 
 test("leaving while the robot works and the AI thinks leaves nothing behind", async ({ page }) => {
