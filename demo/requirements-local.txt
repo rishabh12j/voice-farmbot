@@ -1,0 +1,3 @@
+# For demo/tools/run_local.py: speech to text on this computer.
+# The model it uses (base.en, about 150 MB) downloads the first time.
+faster-whisper==1.2.1
