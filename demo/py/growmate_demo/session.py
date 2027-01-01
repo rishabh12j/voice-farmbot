@@ -56,7 +56,7 @@ _NO_ANSWER = "I can't answer questions right now, but I can still look after the
 _LONGEST_REPLY = 300
 _LONGEST_ANSWER = 900
 # Starts of questions, for when the AI notes none. "and in winter?" is one too.
-_ASKS = re.compile(r"(?:and |but |so |ok |okay )*(?:what|when|where|which|who|why|how|can|could|should|would|is|are|do|does|will|tell me)\b", re.I)
+_ASKS = re.compile(r"(?:and |but |so |ok |okay )*(?:what|when|where|which|who|why|how|can|could|should|would|is|are|do|does|will|did|have|has|tell me)\b", re.I)
 
 # "How is my garden doing?" and the like, when nothing else is asked. Anything
 # this doesn't know goes to the AI.
@@ -70,9 +70,32 @@ _CARE = re.compile("|".join((
     r"(?:does|do) (?:anything|any plants|any of (?:my|the) plants) need (?:water(?:ing)?|picking|harvesting|doing)",
     r"what (?:should|can) i do(?: next)?",
 )))
+# Questions about the robot itself. Only fixed code knows the answers: the AI
+# once told a visitor that the robot had a trowel and a watering can.
+_HAVE = (r"(?: (?:are|is) (?:there|available)| (?:do|can|does) (?:you|we|i|it|the robot|growmate) (?:have|got|use|pick up|fetch|hold|sow|plant)"
+         r"| have you(?: got)?)")
+_ABOUT_IT = {
+    "_my_tools": re.compile(rf"(?:what|which) (?:\w+ )?(?:tools?|heads?|attachments?){_HAVE}?(?: available| there)?"
+                            r"|(?:what (?:s|is|are)|list|name|show me|tell me|tell me about)(?: all)? (?:your|the|the robots?|the robot s)"
+                            r"(?: available)? (?:tools|heads|attachments)"),
+    "_my_jobs": re.compile(r"what (?:can|do) (?:you|it|the robot|growmate) do|what (?:jobs|things) can (?:you|it|the robot) do"
+                           r"|how (?:can|do) you help(?: me)?|what can i (?:ask|say|tell)(?: to)?(?: you| it| the robot)?(?: to do)?|help"),
+    "_my_seeds": re.compile(rf"(?:what|which)(?: kinds? of)? seeds?{_HAVE}|what can (?:you|the robot) (?:sow|plant)"),
+    "_my_plants": re.compile(r"(?:what|which) plants (?:do (?:i|we|you) have|are there|have i got|are (?:in|growing in) (?:my|the|this) \w+)"
+                             r"|what (?:s|is|are) (?:planted|growing)(?: here| in (?:my|the|this) \w+)?"),
+}
+# Any other question about the robot. The helper doesn't know and would guess.
+_HAS_IT = re.compile(r"(?:do you have|have you got|does (?:it|the robot) have|has (?:it|the robot) got) an? "
+                     r"(?!\w* ?(?:tips?|ideas?|suggestions?|favou?rite|minute|moment|name|question|plan|recipe)\b)")
+_A_TOOL = re.compile(r"\b(?:tools?|trowel|spade|shovel|fork|rake|hoe|hose|watering can|secateurs|shears|scissors|knife"
+                     r"|nozzle|seeder|probe|sensor|weeder|digging)\b")
+_THE_ROBOT = re.compile(r"\b(?:the|this|your) robots?\b")     # not "why is it yellow, robot?"
+_NOT_ABOUT_ME = "I don't know that about the robot. You can ask what I can do, or what tools I have."
+_TOOLS_ARE_FOR = {"watering_nozzle": "for watering", "soil_sensor": "for checking how damp the soil is",
+                  "seeder": "for sowing", "weeder": "for weeding"}
 # Asking how or when to do something isn't asking for it to be done.
 _HOW_TO = re.compile(r"(?:how (?:do|can|should|would|does|often|deep|far|long|many|much (?:\w+ )?(?:do|does|should))\b"
-                     r"|why\b|when (?:should|can|do|does|is|are|will)\b|tell me about\b)")
+                     r"|why\b|when (?:should|can|do|does|is|are|will)\b|tell me about\b|(?:what|which)\b.*\btools?\b)")
 # Nor are these, but the soil probe may know the answer: "does the basil need water?"
 _ASKING = re.compile(r"(?:(?:should|do|can|could|may|will|must) (?:i|we|my|the)\b|does\b|is it\b|will\b"
                      r"|what (?:should|can|do|does|grows|causes|is|s|are)\b)")
@@ -133,6 +156,9 @@ class DemoSession:
             return {"kind": "reset", "say": "Ready again."}
         if _CARE.fullmatch(said):
             return _say(self.care_report())
+        for answer, asked in _ABOUT_IT.items():
+            if asked.fullmatch(said):
+                return _say(getattr(self, answer)())
         return {"kind": "needs_ai"}
 
     def question(self, text: str, model_text: str) -> Optional[str]:
@@ -145,7 +171,9 @@ class DemoSession:
             if all(j["action"] == "general_question" for j in items):
                 # Their own words: what the AI noted may have lost something.
                 asks = i.get("question") or text.rstrip().endswith("?") or _ASKS.match(text.strip())
-                return text.strip() if asks else None
+                return text.strip() if asks and not self._about_itself(text) else None
+            if self._about_itself(i.get("question")):
+                continue
             if isinstance(i.get("question"), str) and i["question"].strip():
                 return i["question"].strip()
         return None
@@ -252,6 +280,10 @@ class DemoSession:
                 named = self._plant_named_in(text)
                 if named:
                     i["action"], i["target"] = "water", named
+        for i in items or []:
+            if i["action"] == "general_question":
+                alone = all(j["action"] == "general_question" for j in items)
+                i["response"] = self._about_itself(text if alone else i.get("question")) or i["response"]
         return items
 
     @staticmethod
@@ -403,6 +435,39 @@ class DemoSession:
 
     def _needs_water(self, dry: List[int]) -> str:
         return f"{self._kinds(dry)} {'needs' if len(dry) == 1 else 'need'} water." if dry else "Nothing needs water."
+
+    def _about_itself(self, asked) -> Optional[str]:
+        """The answer, if ``asked`` is a question about the robot."""
+        if not isinstance(asked, str) or not (asked.rstrip().endswith("?") or _ASKS.match(asked.strip())):
+            return None
+        said, robot = _plainly(asked), _THE_ROBOT.search(" ".join(_words(asked)))
+        if _HAS_IT.match(said) or (_A_TOOL.search(said) and (robot or "your" in said.split())):
+            return self._my_tools()
+        return _NOT_ABOUT_ME if robot else None
+
+    def _my_tools(self) -> str:
+        names = sorted(self.garden.tools_by_name(), key=lambda name: (name not in _TOOLS_ARE_FOR, name))
+        each = [f"the {name.replace('_', ' ')} {_TOOLS_ARE_FOR.get(name, '(I can fetch it, but have no job for it yet)')}"
+                for name in names]
+        return f"I have {len(names)} tools: {_listed(each)}. I fetch the right one myself when you ask for a job."
+
+    def _my_jobs(self) -> str:
+        more = (" In My garden I can also sow seeds and clear weeds." if "sow_seeds" in self._elsewhere else "")
+        jobs = ["water the plants", "check the soil", *([] if more else ["sow seeds", "clear weeds"]), "take photos",
+                "tell you how the garden is doing"]
+        return f"I can {_listed(jobs)}.{more} You can also ask me about gardening."
+
+    def _my_seeds(self) -> str:
+        seeding = self.garden.seeding()
+        if "sow_seeds" in self._elsewhere or seeding is None:
+            return "I only sow seeds in My garden. Open it, and say something like 'sow three basil'."
+        return f"I have seeds for {_listed([_called(kind) for kind in seeding.seeds])}. Say something like 'sow three basil'."
+
+    def _my_plants(self) -> str:
+        plants = self.robot._garden["plants"]
+        if not plants:
+            return "Nothing is planted yet."
+        return f"There {'is 1 plant' if len(plants) == 1 else f'are {len(plants)} plants'}: {self._kinds(plants)}."
 
     # ---------- For the page --------------------------------------------------
 

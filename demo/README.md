@@ -114,6 +114,17 @@ the repo or in the page. The Worker allows each visitor 20 requests a minute. Wh
 the free daily allowance of AI runs out, the page falls back to the recorded
 replies in `web/public/examples.json` and says so.
 
+The AI can also run through Hugging Face, which is paid per request: the same Gemma 4,
+at DeepInfra, with Cloudflare as the spare. Give the Worker a key that can only ask
+models, and keep it out of the repo:
+
+```bash
+npx wrangler secret put HF_TOKEN      # the published Worker
+```
+
+For `npx wrangler dev`, put `HF_TOKEN=...` in `demo/worker/.dev.vars` (git-ignored).
+Speech to text stays at Cloudflare.
+
 To record those again: `tools/record_examples.py`.
 To compare the hosted AI with the local one on the evaluation corpus:
 `tools/hosted_ollama_shim.py`.

@@ -284,6 +284,52 @@ def test_care_questions_are_answered_from_the_garden():
         assert r.s.hear(text)["kind"] == "needs_ai", text
 
 
+def test_questions_about_the_robot_get_its_real_tools():
+    """The helper once said it had a trowel, a watering can and a spade."""
+    r = Rig()
+    for text in ("what tools are available", "What tools do you have?", "Which tools can you use?", "what are your tools",
+                 "Tell me about your tools", "What tools does the robot have?", "Hey GrowMate, what tools have you got?",
+                 "what attachments are there", "list your tools"):
+        got = r.s.hear(text)
+        assert got["kind"] == "say", (text, got)
+        for tool in r.s.garden.tools_by_name():
+            assert tool.replace("_", " ") in got["say"], (text, got)
+        assert "trowel" not in got["say"]
+    for text in ("What can you do?", "what can I ask you", "How can you help me?", "What can the robot do?"):
+        got = r.s.hear(text)
+        assert got["kind"] == "say" and "water" in got["say"] and "My garden" in got["say"], (text, got)
+    for text in ("What plants do I have?", "what's growing", "What is planted in the garden?"):
+        got = r.s.hear(text)
+        assert got["kind"] == "say" and "basil" in got["say"] and "56" in got["say"], (text, got)
+    assert "My garden" in r.s.hear("What seeds do you have?")["say"]
+    for text in ("What tools do I need to prune roses?", "What can I do about slugs?", "pick up the seeder",
+                 "What plants grow well in shade?", "How do I clean my tools?"):
+        assert r.s.hear(text)["kind"] == "needs_ai", text
+
+
+def test_questions_about_the_robot_never_reach_the_helper():
+    """It doesn't know, and a small model makes something up: "about 25 kilograms"."""
+    r = Rig()
+    for text in ("Do you have a trowel?", "Could the robot use a shovel?", "what else is on the robot for digging?",
+                 "Which of your tools is for planting?", "have you got a watering can"):
+        assert r.s.question(text, reply("general_question", question=text)) is None, text
+        got = r.s.run(text, reply("general_question", question=text), False, "Yes, a lovely trowel.")
+        assert "5 tools" in got["say"] and "trowel" not in got["say"], (text, got)
+    for text in ("Which of your tools is for planting?", "What tools do I need to prune roses?"):
+        assert r.run("mount_tool", "seeder", text=text)["kind"] == "say", "a question moved the robot"
+    for text in ("How heavy is the robot?", "Who made this robot?"):
+        got = r.run("general_question", text=text, question=text)
+        assert r.s.question(text, reply("general_question", question=text)) is None
+        assert "what I can do" in got["say"], (text, got)
+    for text in ("Do you have any tips for tomatoes?", "What tools do I need to prune roses?", "Do you have an idea why it wilts?",
+                 "What tool would you recommend for weeding?", "Why is my basil yellow, robot?", "How do you water basil?"):
+        assert r.s.question(text, reply("general_question", question=text)) == text, text
+    two = both(("water", "tomatoes"), ("general_question",)).replace('"question": null, "response": "Right away."}]',
+                                                                  '"question": "Do you have a trowel?", "response": "Yes."}]')
+    assert r.s.question("Water the tomatoes, and do you have a trowel?", two) is None
+    assert r.run("general_question", text="Thank you, robot")["say"] != r.run("general_question", text="Who made the robot?")["say"]
+
+
 def test_sowing_and_weeding_offer_to_go_to_my_garden():
     r = Rig()
     for action, target in (("sow_seeds", "three basil"), ("clear_weeds", None), ("scan_weeds", None)):

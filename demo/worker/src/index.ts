@@ -14,9 +14,16 @@ import classifier from "./prompt.gen.json" with { type: "json" };
 export interface Env {
   AI: Ai;
   LIMITER: RateLimit;
+  /** A Hugging Face key that can only ask models: `npx wrangler secret put HF_TOKEN`.
+   * With it, the AI runs there, paid per request, and Cloudflare is the spare. */
+  HF_TOKEN?: string;
 }
 
 const MODEL = "@cf/google/gemma-4-26b-a4b-it";
+// The same model at Hugging Face, run by DeepInfra.
+const HUGGING_FACE = "https://router.huggingface.co/v1/chat/completions";
+const HF_MODEL = "google/gemma-4-26B-A4B-it";
+const HF_PATIENCE_MS = 8000; // the page gives up after 20 s, and Cloudflare needs its turn
 const TRANSCRIBER = "@cf/openai/whisper-large-v3-turbo";
 const MAX_TEXT_CHARS = 200;
 const MAX_ANSWER_CHARS = 900;
@@ -72,14 +79,34 @@ async function answer(request: Request, env: Env): Promise<Response> {
 }
 
 function chat(env: Env, messages: { role: string; content: string }[], settings: object): Promise<Response> {
+  const asked = { messages, ...settings, chat_template_kwargs: { enable_thinking: false } };
   return askAI(async () => {
-    const reply: any = await env.AI.run(MODEL as any, {
-      messages, ...settings, chat_template_kwargs: { enable_thinking: false },
-    } as any);
-    const content = reply?.choices?.[0]?.message?.content;
-    if (typeof content !== "string" || !content.trim()) throw new Error("empty reply");
-    return { text: content.trim(), model: MODEL };
+    if (env.HF_TOKEN) {
+      try {
+        return { text: said(await askHuggingFace(env.HF_TOKEN, asked)), model: HF_MODEL };
+      } catch (err) {
+        console.error("Hugging Face failed, asking Cloudflare:", String(err));
+      }
+    }
+    return { text: said(await env.AI.run(MODEL as any, asked as any)), model: MODEL };
   });
+}
+
+async function askHuggingFace(key: string, { max_completion_tokens, ...asked }: any): Promise<unknown> {
+  const reply = await fetch(HUGGING_FACE, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ ...asked, model: `${HF_MODEL}:deepinfra`, max_tokens: max_completion_tokens }),
+    signal: AbortSignal.timeout(HF_PATIENCE_MS),
+  });
+  if (!reply.ok) throw new Error(`status ${reply.status}`);
+  return reply.json();
+}
+
+function said(reply: any): string {
+  const content = reply?.choices?.[0]?.message?.content;
+  if (typeof content !== "string" || !content.trim()) throw new Error("empty reply");
+  return content.trim();
 }
 
 async function transcribe(request: Request, env: Env): Promise<Response> {

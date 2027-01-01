@@ -25,8 +25,19 @@ const env = {
   },
 } as unknown as Env;
 
+/** What went to Hugging Face, and what it says back. */
+let sent: { url: string; init: any }[] = [];
+let hugging: () => Promise<Response>;
+globalThis.fetch = (async (url: any, init: any) => {
+  sent.push({ url: String(url), init });
+  return hugging();
+}) as typeof fetch;
+
 beforeEach(() => {
   calls = [];
+  sent = [];
+  delete (env as any).HF_TOKEN;
+  hugging = async () => Response.json({ choices: [{ message: { content: REPLY } }] });
   used = new Map();
   answer = (model) =>
     model.includes("whisper")
@@ -76,6 +87,43 @@ test("the caller cannot choose the prompt, model or limits", async () => {
   assert.equal(calls[0].input.messages.length, 2);
   assert.equal(calls[0].input.max_completion_tokens, 400);
   assert.ok(!JSON.stringify(calls[0].input).includes("poet"));
+});
+
+test("with a Hugging Face key, the same model there is asked first", async () => {
+  (env as any).HF_TOKEN = "hf_test";
+  const res = await classify({ text: "water the marigolds", model: "other" });
+  assert.deepEqual(await res.json(), { text: REPLY, model: "google/gemma-4-26B-A4B-it" });
+  assert.equal(calls.length, 0);
+  assert.equal(sent[0].url, "https://router.huggingface.co/v1/chat/completions");
+  assert.equal(sent[0].init.headers.Authorization, "Bearer hf_test");
+  const body = JSON.parse(sent[0].init.body);
+  assert.equal(body.model, "google/gemma-4-26B-A4B-it:deepinfra");
+  assert.equal(body.max_tokens, 400);
+  assert.equal(body.temperature, 0.1);
+  assert.equal(body.chat_template_kwargs.enable_thinking, false);
+  assert.match(body.messages[0].content, /^You are GrowMate/);
+  await ask({ text: "How often should I water basil?" });
+  assert.equal(JSON.parse(sent[1].init.body).max_tokens, 180);
+});
+
+test("when Hugging Face can't answer, Cloudflare does", async () => {
+  (env as any).HF_TOKEN = "hf_test";
+  for (const broken of [
+    async () => new Response("no credit", { status: 402 }),
+    async () => Response.json({ choices: [] }),
+    async () => { throw new Error("timed out"); },
+  ]) {
+    calls = [];
+    hugging = broken;
+    const res = await classify({ text: "water the marigolds" });
+    assert.deepEqual(await res.json(), { text: REPLY, model: "@cf/google/gemma-4-26b-a4b-it" });
+    assert.equal(calls.length, 1);
+  }
+});
+
+test("without a key nothing goes to Hugging Face", async () => {
+  await classify({ text: "water the marigolds" });
+  assert.equal(sent.length, 0);
 });
 
 test("bad text is refused before any AI is used", async () => {

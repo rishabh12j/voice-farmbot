@@ -461,6 +461,15 @@ def test_the_care_report_matches_the_garden():
     assert "planted" in Rig("empty").s.care_report()
 
 
+def test_it_knows_its_own_seeds_and_plants():
+    rig = Rig("salad")
+    seeds = rig.s.hear("What seeds do you have?")["say"]
+    assert all(kind.label in seeds for kind in KINDS.values()), seeds
+    assert "sow" in rig.s.hear("What can you do?")["say"] and "My garden" not in rig.s.hear("What can you do?")["say"]
+    assert str(len(rig.plants())) in rig.s.hear("What plants do I have?")["say"]
+    assert "Nothing is planted" in Rig("empty").s.hear("What is growing?")["say"]
+
+
 def test_ready_made_beds_start_with_two_weeds():
     for name in ("salad", "maynooth"):
         rig = Rig(name)
