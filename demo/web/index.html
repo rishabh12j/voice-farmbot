@@ -45,6 +45,15 @@
             <button type="button" data-rate="4" aria-pressed="false">4×</button>
           </div>
         </div>
+        <div class="plant-card" role="group" aria-label="This plant" hidden>
+          <h2></h2>
+          <p class="soil-now"></p>
+          <p class="growing"></p>
+          <div class="row">
+            <button type="button" class="pick">Pick it</button>
+            <button type="button" class="close">Close</button>
+          </div>
+        </div>
         <div class="no-3d" hidden></div>
       </section>
 
@@ -52,7 +61,40 @@
         <header>
           <h1>GrowMate</h1>
           <p>Talk to the garden robot, or type.</p>
+          <div class="group places" role="group" aria-label="Which garden">
+            <button type="button" data-place="maynooth" aria-pressed="true" disabled>Maynooth garden</button>
+            <button type="button" data-place="mine" aria-pressed="false" disabled>My garden</button>
+          </div>
         </header>
+
+        <section class="plot" aria-label="My garden" hidden>
+          <div class="today">
+            <h2 class="day"></h2>
+            <p class="sky"></p>
+          </div>
+          <div class="dayline" aria-hidden="true"><span></span></div>
+          <dl>
+            <dt>Needs water</dt>
+            <dd class="thirsty"></dd>
+            <dt>Ready to pick</dt>
+            <dd class="ripe"></dd>
+            <dt>Picked so far</dt>
+            <dd class="picked"></dd>
+          </dl>
+          <div class="plot-controls">
+            <button type="button" class="pick-all" hidden>Pick them all</button>
+            <button type="button" class="pause">Pause days</button>
+            <button type="button" class="morning">Next morning</button>
+            <label>Each morning, the robot should
+              <select class="routine">
+                <option value="none">Wait for me</option>
+                <option value="dry">Water the dry ones</option>
+                <option value="all">Water everything</option>
+              </select>
+            </label>
+          </div>
+          <p class="plot-note" role="status"></p>
+        </section>
 
         <div class="talk" role="log" aria-label="Conversation" aria-live="polite"></div>
         <p class="chose" hidden></p>

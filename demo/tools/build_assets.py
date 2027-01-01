@@ -5,6 +5,7 @@
 
 Writes (all git-ignored):
     demo/web/public/gen/scene.xml    the MuJoCo scene, with FarmBot's 3D parts
+    demo/web/public/gen/parts.json   those parts again, for beds of other sizes
     demo/web/public/gen/farmbot-license.txt
     demo/web/public/gen/plants/      the plant models, and which plant gets which
     demo/web/public/gen/brain.zip    GrowMate's Python, the gh1 map, demo.yaml
@@ -33,7 +34,7 @@ sys.path[:0] = [str(REPO / "src"), str(REPO / "src" / "growmate_voice"), str(REP
 
 import yaml  # noqa: E402
 
-from growmate_demo.scene import PLANTS, PROBE_OFFSET_MM, build_scene, plant_looks  # noqa: E402
+from growmate_demo.scene import PARTS, PLANTS, PROBE_OFFSET_MM, build_scene, plant_looks  # noqa: E402
 
 MAP = REPO / "tools" / "maps" / "gh1.yaml"
 CONFIG = REPO / "src" / "growmate_pi" / "config" / "gh1.yaml"
@@ -154,6 +155,7 @@ def main() -> None:
         write_demo_config(CONFIG, config)
         scene, garden = build_scene(MAP, config)
         (WEB_OUT / "scene.xml").write_text(scene, encoding="utf-8")
+        shutil.copy(PARTS, WEB_OUT / "parts.json")
         write_plants(WEB_OUT / "plants", garden)
         write_brain(WEB_OUT / "brain.zip", config)
         shutil.copy(FARMBOT_LICENCE, WEB_OUT / "farmbot-license.txt")   # goes with scene.xml's parts

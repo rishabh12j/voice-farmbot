@@ -2,7 +2,8 @@ import "@fontsource-variable/atkinson-hyperlegible-next/wght.css";
 import "./style.css";
 
 import { classify, explain, explainUnheard, transcribe } from "./api.ts";
-import { type Answer, Brain, type State } from "./brain.ts";
+import { type Answer, type Brain, type Done, Python, type State } from "./brain.ts";
+import * as plot from "./mygarden.ts";
 import { loadGarden } from "./plants.ts";
 import * as ui from "./ui.ts";
 import type { Way } from "./roam.ts";
@@ -26,11 +27,14 @@ interface Example {
   reply: string;
 }
 
-let recorded: { model: string; examples: Example[] };
+let recorded: { model: string; examples: Example[]; garden: Example[] };
+let python: Python | null = null;
+let world: World;
 let brain: Brain | null = null;
 let view: View | null = null;
 let state: State | null = null;
 let rate = 1;
+let pace = "demo";
 /** What the visitor said and the AI's reply; `recordedFrom` is the model, if the reply is a recorded one. */
 type Asked = { text: string; reply: string; recordedFrom?: string };
 let pending: Asked | null = null;
@@ -45,6 +49,7 @@ interface Talk {
 }
 let mic: Talk | null = null;
 let lastResult = 0;
+let lastNote = 0;
 
 /** The robot answers, aloud too if the visitor wants that. */
 function reply(text: string) {
@@ -84,7 +89,7 @@ async function ask(text: string) {
   } catch (err) {
     console.warn(err);
     problem = explain(err);
-    answer = recorded.examples.find((e) => plain(e.text) === plain(text))?.reply;
+    answer = [...recorded.examples, ...recorded.garden].find((e) => plain(e.text) === plain(text))?.reply;
   }
   if (mine !== turn) return; // stopped, or asked something else, meanwhile
   thinking = false;
@@ -202,8 +207,92 @@ function refresh() {
     lastResult = state.result.id;
     reply(state.result.say);
   }
-  ui.showState(state, mic?.stage ?? (thinking ? "thinking" : null));
+  const note = state.my?.note; // about the robot's morning job
+  if (note && note.id !== lastNote) {
+    lastNote = note.id;
+    reply(note.text);
+  }
+  view?.tend(state);
+  plot.show(state);
+  ui.showState(state, moving ? "moving" : mic?.stage ?? (thinking ? "thinking" : null));
 }
+
+// ---- Which garden ----
+
+type Place = "maynooth" | "mine";
+let place: Place = "maynooth";
+let kept: string | null = null; // the visitor's garden, while they are at Maynooth
+let moving = false;
+
+const text = async (file: string) => {
+  const response = await fetch(GEN + file);
+  if (!response.ok) throw new Error(`${file}: ${response.status}`);
+  return response.text();
+};
+/** Each file is fetched once, when it is first needed. */
+const files = new Map<string, Promise<string>>();
+function once(file: string): Promise<string> {
+  const coming = files.get(file) ?? text(file);
+  files.set(file, coming);
+  coming.catch(() => files.delete(file)); // so it can be tried again
+  return coming;
+}
+
+/** Go to a garden. `saved`: this garden of the visitor's, instead of the one they left. */
+async function enter(to: Place, saved?: string) {
+  if (!python || !brain || moving) return;
+  moving = true;
+  refresh();
+  try {
+    const file = await once(to === "mine" ? "parts.json" : "scene.xml");
+    await new Promise((painted) => setTimeout(painted, 50));
+    if (place === "mine") kept = brain.save();
+    const garden = to === "mine" ? (saved ?? kept ?? python.readyMade("salad")) : undefined;
+    const next = await World.load(garden ? python.sceneFor(garden, file) : file);
+    // Nothing waits from here on, so nobody sees half a garden.
+    leave();
+    [world, place] = [next, to];
+    brain = python.open(world, garden);
+    view?.show(world, to === "mine");
+    if (to === "maynooth") brain.setPace(pace);
+    ui.press("view", "bed");
+    ui.showPad(false);
+    const examples = (to === "mine" ? recorded.garden : recorded.examples).map((e) => e.text);
+    ui.showExamples(examples, ask);
+    ui.input.placeholder = examples[0];
+    if (to === "mine" && !saved && !kept) reply("This is your garden. Ask me to water the dry ones, or press Next morning to watch it grow.");
+  } catch (err) {
+    console.error(err);
+    reply(to === "mine" ? "My garden didn't load. Check your connection, then try again." : "The Maynooth garden didn't load. Check your connection, then try again.");
+  }
+  moving = false;
+  ui.press("place", place);
+  document.body.dataset.place = place;
+  refresh();
+}
+
+/** Drop everything that belongs to the garden we're in. */
+function leave() {
+  turn++;
+  thinking = false;
+  cancelTalk();
+  hush();
+  dropQuestion();
+  plot.select(null);
+  brain!.close();
+  world.free();
+  brain = null;
+  lastResult = lastNote = 0;
+  announced = false;
+  ui.clearTalk();
+}
+
+/** Do something to the visitor's garden, and show it at once. */
+const changing = (change: (brain: Brain) => Done): Done => {
+  const done: Done = brain ? change(brain) : { ok: false, why: "" };
+  refresh();
+  return done;
+};
 
 // ---- Time ----
 
@@ -228,7 +317,7 @@ function frame(now: number) {
 
 // ---- Starting up ----
 
-function connect(examples: Example[]) {
+function connect() {
   ui.$("form.controls").addEventListener("submit", (event) => {
     event.preventDefault();
     const text = ui.input.value;
@@ -275,25 +364,34 @@ function connect(examples: Example[]) {
     arrow.addEventListener("contextmenu", (event) => event.preventDefault()); // a long press on a phone
     arrow.addEventListener("click", (event) => event.detail === 0 && view?.roam.step(way)); // pressed with a key
   }
-  ui.choices("pace", (v) => brain?.setPace(v));
+  ui.choices("pace", (v) => brain?.setPace((pace = v)));
   ui.choices("rate", (v) => (rate = Number(v)));
-  ui.$(".examples ul").append(
-    ...examples.map(({ text }) => {
-      const button = Object.assign(document.createElement("button"), { type: "button", textContent: text, disabled: true });
-      button.addEventListener("click", () => void ask(text));
-      const item = document.createElement("li");
-      item.append(button);
-      return item;
-    }),
-  );
+  ui.choices("place", (v) => v !== place && void enter(v as Place));
+  plot.connect({
+    edit: (op, args) => changing((b) => b.edit(op, args)),
+    nextMorning: () => changing((b) => b.nextMorning()),
+    pause: (on) => {
+      brain?.pause(on);
+      refresh();
+    },
+    mark: (index) => view?.mark(index),
+  });
+  ui.showExamples(recorded.examples.map((e) => e.text), ask);
+}
+
+/** From the canvas's corner to the page's. */
+function onPage({ x, y }: { x: number; y: number }) {
+  const box = ui.$("canvas").getBoundingClientRect();
+  return { x: box.x + x, y: box.y + y };
 }
 
 async function start() {
   recorded = await (await fetch("/examples.json")).json();
-  connect(recorded.examples);
-  const [world, garden] = await Promise.all([World.load(`${GEN}scene.xml`), loadGarden(`${GEN}plants/`)]);
+  connect();
+  const [scene, garden] = await Promise.all([World.load(once("scene.xml")), loadGarden(`${GEN}plants/`)]);
+  world = scene;
   try {
-    view = new View(ui.$<HTMLCanvasElement>("canvas"), world, garden, () => ui.$('[data-view="free"]').click());
+    view = new View(ui.$<HTMLCanvasElement>("canvas"), world, garden, () => ui.$('[data-view="free"]').click(), plot.select);
   } catch (err) {
     console.warn(err);
     const note = ui.$(".no-3d");
@@ -303,8 +401,20 @@ async function start() {
   requestAnimationFrame(frame);
   ui.setStatus("Waking the robot up… The first visit can take 15 seconds.");
   await new Promise((painted) => setTimeout(painted, 50));
-  brain = await Brain.load(world, GEN);
-  (window as any).growmate = { state: () => brain!.state(), robotTop: () => view?.robotTop(), garden: () => view?.garden(), camera: () => view?.where() }; // for the tests, and the curious
+  python = await Python.load(GEN);
+  brain = python.open(world);
+  // For the tests, and the curious.
+  (window as any).growmate = {
+    state: () => brain!.state(),
+    robotTop: () => view?.robotTop(),
+    garden: () => view?.garden(),
+    camera: () => view?.where(),
+    spot: (index: number) => onPage(view!.spot(index)!),
+    signSpot: (index: number) => onPage(view!.signSpot(index)),
+    save: () => brain!.save(),
+    load: (saved: string) => enter("mine", saved),
+    memory: () => ({ ...view?.memory(), mujoco: world.memory(), python: python!.memory() }),
+  };
   ui.setReady("true");
   refresh();
 }

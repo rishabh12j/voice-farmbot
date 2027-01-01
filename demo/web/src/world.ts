@@ -4,6 +4,8 @@
 import loadMujoco, { type MainModule, type MjData, type MjModel } from "@mujoco/mujoco";
 import wasmUrl from "@mujoco/mujoco/mujoco.wasm?url";
 
+let engine: Promise<MainModule> | undefined; // shared by every garden
+
 export class World {
   water = false;
   light = false;
@@ -20,18 +22,22 @@ export class World {
     mj.mj_forward(model, data);
   }
 
-  static async load(sceneUrl: string): Promise<World> {
-    const [mj, xml] = await Promise.all([
-      loadMujoco({ locateFile: () => wasmUrl }),
-      fetch(sceneUrl).then((r) => {
-        if (!r.ok) throw new Error(`scene: ${r.status}`);
-        return r.text();
-      }),
-    ]);
+  /** `scene` is MuJoCo's XML. */
+  static async load(scene: string | Promise<string>): Promise<World> {
+    const [mj, xml] = await Promise.all([(engine ??= loadMujoco({ locateFile: () => wasmUrl })), scene]);
     const model = mj.MjModel.from_xml_string(xml);
     if (!model) throw new Error("MuJoCo could not read the scene");
     return new World(mj, model, new mj.MjData(model));
   }
+
+  /** MuJoCo's memory isn't the browser's, so it has to be given back. */
+  free() {
+    this.data.delete();
+    this.model.delete();
+  }
+
+  /** How much memory MuJoCo has taken, in bytes. */
+  memory = (): number => this.data.qpos.buffer.byteLength; // a view of all of it
 
   id(kind: "body" | "geom" | "equality", name: string): number {
     const type = { body: 1, geom: 5, equality: 17 }[kind]; // mjtObj

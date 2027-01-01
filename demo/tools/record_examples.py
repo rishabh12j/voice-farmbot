@@ -27,6 +27,13 @@ EXAMPLES = (
     "Pick up the watering nozzle",
     "Turn on the lights",
 )
+# For My garden, where the plants are whatever the visitor put there.
+GARDEN_EXAMPLES = (
+    "Water the dry ones",
+    "How are the tomatoes?",
+    "Water the lettuces, then go home",
+    "Water everything",
+)
 
 
 def post(url: str, body: dict) -> dict:
@@ -44,8 +51,8 @@ def main() -> None:
     args = ap.parse_args()
     prompt = json.loads((DEMO / "worker/src/prompt.gen.json").read_text(encoding="utf-8"))["prompt"]
 
-    recorded = []
-    for text in EXAMPLES:
+    recorded = {}
+    for text in EXAMPLES + GARDEN_EXAMPLES:
         if args.ollama:
             reply = post("http://localhost:11434/api/chat", {
                 "model": args.ollama, "stream": False, "format": "json",
@@ -56,10 +63,12 @@ def main() -> None:
             answer = post(f"{args.worker}/api/classify", {"text": text})
             reply, model = answer["text"], answer["model"]
         # Drop the model's spacing; the page only parses this.
-        recorded.append({"text": text, "reply": json.dumps(json.loads(reply), ensure_ascii=False)})
-        print(f"{text}\n    {recorded[-1]['reply']}")
-    OUT.write_text(json.dumps({"model": model, "date": datetime.date.today().isoformat(),
-                               "examples": recorded}, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+        recorded[text] = json.dumps(json.loads(reply), ensure_ascii=False)
+        print(f"{text}\n    {recorded[text]}")
+    lists = {name: [{"text": text, "reply": recorded[text]} for text in texts]
+             for name, texts in (("examples", EXAMPLES), ("garden", GARDEN_EXAMPLES))}
+    OUT.write_text(json.dumps({"model": model, "date": datetime.date.today().isoformat(), **lists},
+                              indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":

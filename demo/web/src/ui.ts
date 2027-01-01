@@ -29,6 +29,21 @@ export function addLine(who: "you" | "robot" | "note", text: string) {
   talk.append(line);
   while (talk.childElementCount > KEEP_LINES) talk.firstElementChild!.remove();
   talk.scrollTop = talk.scrollHeight;
+  line.scrollIntoView({ block: "nearest" }); // on a phone the conversation can be below the fold
+}
+
+export const clearTalk = () => talk.replaceChildren();
+
+/** The commands to try: another garden has other plants. */
+export function showExamples(texts: string[], pick: (text: string) => void) {
+  const off = input.disabled;
+  $(".examples ul").replaceChildren(...texts.map((text) => {
+    const button = Object.assign(document.createElement("button"), { type: "button", textContent: text, disabled: off });
+    button.addEventListener("click", () => pick(text));
+    const item = document.createElement("li");
+    item.append(button);
+    return item;
+  }));
 }
 
 const JOBS: Record<string, string> = {
@@ -73,7 +88,7 @@ export function setReady(ready: "true" | "error") {
   document.body.dataset.ready = ready;
   if (ready !== "true") return;
   for (const control of document.querySelectorAll<HTMLButtonElement | HTMLInputElement>(
-    ".controls [disabled], .examples [disabled]",
+    ".controls [disabled], .examples [disabled], .places [disabled]",
   ))
     control.disabled = false;
 }
@@ -82,12 +97,13 @@ let shown: { name: string; item: HTMLLIElement | null }[] = [];
 let lastShown: HTMLLIElement | null = null; // so scrolling back isn't undone until the next step
 
 /** What the page is waiting for, other than the robot. */
-export type Waiting = "opening" | "listening" | "reading" | "thinking" | null;
+export type Waiting = "opening" | "listening" | "reading" | "thinking" | "moving" | null;
 const WAITING = {
   opening: "Your browser may ask to use the microphone.",
   listening: "Listening… Press Done to finish.",
   reading: "Working out what you said…",
   thinking: "Working out what you mean…",
+  moving: "Getting the garden ready…",
 };
 
 export function showNotice(visible: boolean) {
@@ -98,7 +114,7 @@ export function showNotice(visible: boolean) {
 export const showAloud = (on: boolean) => $(".aloud").setAttribute("aria-pressed", String(on));
 
 export function showState(state: State, waiting: Waiting) {
-  const talking = waiting && waiting !== "thinking" ? waiting : "";
+  const talking = waiting && waiting !== "thinking" && waiting !== "moving" ? waiting : "";
   if (speakButton.dataset.stage !== talking) {
     speakButton.dataset.stage = talking;
     speakButton.querySelector("span")!.textContent = !talking ? "Speak" : talking === "listening" ? "Done" : "Cancel";
@@ -170,12 +186,18 @@ export function showPad(visible: boolean) {
   hintTimer = window.setTimeout(() => ($(".roam-hint").hidden = true), 9000); // then give the view back
 }
 
+/** Press one of a group of buttons without acting on it. */
+export function press(name: string, value: string) {
+  for (const button of document.querySelectorAll<HTMLButtonElement>(`[data-${name}]`))
+    button.setAttribute("aria-pressed", String(button.dataset[name] === value));
+}
+
 /** One of a group of buttons is on at a time. */
 export function choices(name: string, pick: (value: string) => void) {
   const buttons = [...document.querySelectorAll<HTMLButtonElement>(`[data-${name}]`)];
   for (const button of buttons)
     button.addEventListener("click", () => {
-      for (const b of buttons) b.setAttribute("aria-pressed", String(b === button));
+      press(name, button.dataset[name]!);
       pick(button.dataset[name]!);
     });
 }

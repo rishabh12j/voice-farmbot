@@ -1,11 +1,12 @@
 import { type Page, expect } from "@playwright/test";
 import { readFileSync } from "node:fs";
 
-export const recorded: { model: string; examples: { text: string; reply: string }[] } = JSON.parse(
+type Example = { text: string; reply: string };
+export const recorded: { model: string; examples: Example[]; garden: Example[] } = JSON.parse(
   readFileSync(new URL("../public/examples.json", import.meta.url), "utf8"),
 );
 const plain = (text: string) => text.toLowerCase().replace(/[^a-z ]/g, "");
-const replies = new Map(recorded.examples.map((e) => [plain(e.text), e.reply]));
+const replies = new Map([...recorded.examples, ...recorded.garden].map((e) => [plain(e.text), e.reply]));
 
 /** Stand in for the Worker. Anything it has no reply for gets a polite no. */
 export async function stubAI(page: Page) {

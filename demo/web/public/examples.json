@@ -1,6 +1,6 @@
 {
  "model": "gemma3:4b, run locally",
- "date": "2026-12-31",
+ "date": "2027-01-01",
  "examples": [
   {
    "text": "Water the marigolds",
@@ -20,7 +20,7 @@
   },
   {
    "text": "My knees hurt, please water the spearmint",
-   "reply": "{\"intents\": [{\"action\": \"water\", \"target\": \"spearmint\", \"question\": null, \"response\": \"Of course — I'll water the spearmint for you.\"}]}"
+   "reply": "{\"intents\": [{\"action\": \"water\", \"target\": \"spearmint\", \"question\": null, \"response\": \"Watering the spearmint for you.\"}]}"
   },
   {
    "text": "Check the tomatoes, then go home",
@@ -33,6 +33,24 @@
   {
    "text": "Turn on the lights",
    "reply": "{\"intents\": [{\"action\": \"light_on\", \"target\": null, \"question\": null, \"response\": \"Lights on!\"}]}"
+  }
+ ],
+ "garden": [
+  {
+   "text": "Water the dry ones",
+   "reply": "{\"intents\": [{\"action\": \"water_smart\", \"target\": null, \"question\": null, \"response\": \"Watering the dry plants now.\"}]}"
+  },
+  {
+   "text": "How are the tomatoes?",
+   "reply": "{\"intents\": [{\"action\": \"check_sensor\", \"target\": \"tomatoes\", \"question\": null, \"response\": \"Let me check on the tomatoes.\"}]}"
+  },
+  {
+   "text": "Water the lettuces, then go home",
+   "reply": "{\"intents\": [{\"action\": \"water\", \"target\": \"lettuce\", \"question\": null, \"response\": \"Watering the lettuces!\"}, {\"action\": \"go_home\", \"target\": null, \"question\": null, \"response\": \"Heading home.\"}]}"
+  },
+  {
+   "text": "Water everything",
+   "reply": "{\"intents\": [{\"action\": \"water_all\", \"target\": null, \"question\": null, \"response\": \"Watering all plants!\"}]}"
   }
  ]
 }

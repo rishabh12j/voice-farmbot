@@ -1,9 +1,11 @@
 /** The plants and the soil, drawn from their own models (demo/plants).
- * MuJoCo only knows where each plant stands and how tall it is. */
+ * MuJoCo only knows where Maynooth's plants stand and how tall they are, and
+ * nothing about the visitor's. */
 import * as THREE from "three";
 
 interface Model {
   plant: string;
+  height: number;
   vertices: number;
   triangles: number;
   position: number;
@@ -47,32 +49,107 @@ export async function loadGarden(folder: string): Promise<GardenFiles> {
   return { models, looks, raw, leaves, soil, soilNormal };
 }
 
-/** One instanced mesh per model. `spots`: where each plant leaves the soil. */
-export function plantMeshes(files: GardenFiles, spots: Map<number, THREE.Vector3>): THREE.InstancedMesh[] {
-  const material = new THREE.MeshStandardMaterial({
-    map: files.leaves,
-    vertexColors: true,
-    side: THREE.DoubleSide,
-    roughness: 0.62,
-  });
-  const byModel = new Map<string, number[]>();
-  for (const index of spots.keys()) {
-    const { model } = files.looks[index];
-    byModel.set(model, [...(byModel.get(model) ?? []), index]);
+const SEEDLING = 0.25; // how big a plant starts, next to full-grown
+const LIMP = 0.65; // how tall a plant that badly needs water stands
+const FRESH = new THREE.Color(1, 1, 1);
+const PARCHED = new THREE.Color(1, 0.82, 0.42); // the leaves' own colour is multiplied by this
+
+/** A plant as it is drawn: where it leaves the soil (m), and how it's doing. */
+export interface Planted {
+  x: number;
+  y: number;
+  look: Look;
+  growth: number;
+  droop: number;
+}
+
+/** Which model stands for plant number `index`. Neighbours of a kind differ. */
+export function lookOf({ models }: GardenFiles, index: number, kind: string): Look {
+  const kinds = Object.keys(models).filter((name) => models[name].plant === kind);
+  return { model: kinds[index % kinds.length], turn: (index * 137.508) % 360, scale: 0.9 + 0.1 * ((index * 0.618) % 1) };
+}
+
+/** All the plants in a bed, one instanced mesh per model. */
+export class Plants {
+  readonly group = new THREE.Group();
+  private readonly material: THREE.MeshStandardMaterial;
+  private readonly meshes = new Map<string, THREE.InstancedMesh>();
+  private plants: ReadonlyMap<number, Planted> = new Map();
+  private drawnAs = "";
+
+  constructor(
+    private readonly files: GardenFiles,
+    private readonly soilZ: number,
+  ) {
+    this.material = new THREE.MeshStandardMaterial({ map: files.leaves, vertexColors: true, side: THREE.DoubleSide, roughness: 0.62 });
   }
-  return [...byModel].map(([name, plants]) => {
-    const mesh = new THREE.InstancedMesh(geometry(files, files.models[name]), material, plants.length);
-    mesh.name = files.models[name].plant;
+
+  show(plants: ReadonlyMap<number, Planted>) {
+    const now = [...plants].map(([i, p]) => `${i} ${p.x} ${p.y} ${p.growth} ${p.droop.toFixed(2)}`).join();
+    if (now === this.drawnAs) return;
+    this.drawnAs = now;
+    this.plants = plants;
+    const byModel = new Map<string, number[]>();
+    for (const [index, { look }] of plants) byModel.set(look.model, [...(byModel.get(look.model) ?? []), index]);
+    for (const [name, mesh] of this.meshes) if (!byModel.has(name)) mesh.count = 0;
+    const [at, turn, matrix, colour] = [new THREE.Vector3(), new THREE.Quaternion(), new THREE.Matrix4(), new THREE.Color()];
+    for (const [name, indexes] of byModel) {
+      const mesh = this.meshFor(name, indexes.length);
+      indexes.forEach((index, slot) => {
+        const plant = plants.get(index)!;
+        turn.setFromAxisAngle(new THREE.Vector3(0, 0, 1), (plant.look.turn * Math.PI) / 180);
+        mesh.setMatrixAt(slot, matrix.compose(at.set(plant.x, plant.y, this.soilZ), turn, size(plant)));
+        mesh.setColorAt(slot, colour.lerpColors(FRESH, PARCHED, plant.droop));
+      });
+      mesh.count = indexes.length;
+      mesh.instanceMatrix.needsUpdate = mesh.instanceColor!.needsUpdate = true;
+      mesh.computeBoundingSphere();
+    }
+  }
+
+  private meshFor(name: string, room: number): THREE.InstancedMesh {
+    const old = this.meshes.get(name);
+    if (old && old.instanceMatrix.count >= room) return old;
+    const mesh = new THREE.InstancedMesh(old?.geometry ?? geometry(this.files, this.files.models[name]), this.material, Math.ceil(room / 8) * 8);
+    mesh.name = this.files.models[name].plant;
     mesh.castShadow = mesh.receiveShadow = true;
-    const [turn, size, matrix] = [new THREE.Quaternion(), new THREE.Vector3(), new THREE.Matrix4()];
-    plants.forEach((index, slot) => {
-      const look = files.looks[index];
-      turn.setFromAxisAngle(new THREE.Vector3(0, 0, 1), (look.turn * Math.PI) / 180);
-      mesh.setMatrixAt(slot, matrix.compose(spots.get(index)!, turn, size.setScalar(look.scale)));
-    });
-    mesh.computeBoundingSphere();
+    old?.removeFromParent();
+    old?.dispose();
+    this.meshes.set(name, mesh);
+    this.group.add(mesh);
     return mesh;
-  });
+  }
+
+  /** How many plants of each kind are drawn. */
+  drawn(): Record<string, number> {
+    const drawn: Record<string, number> = {};
+    for (const mesh of this.meshes.values()) if (mesh.count) drawn[mesh.name] = (drawn[mesh.name] ?? 0) + mesh.count;
+    return drawn;
+  }
+
+  /** How tall each plant is drawn, m. */
+  heights = (): Map<number, number> =>
+    new Map([...this.plants].map(([index, plant]) => [index, size(plant).z * this.files.models[plant.look.model].height]));
+
+  /** Where a plant leaves the soil. */
+  base(index: number): THREE.Vector3 | null {
+    const plant = this.plants.get(index);
+    return plant ? new THREE.Vector3(plant.x, plant.y, this.soilZ) : null;
+  }
+
+  dispose() {
+    for (const mesh of this.meshes.values()) {
+      mesh.geometry.dispose();
+      mesh.dispose();
+    }
+    this.material.dispose();
+  }
+}
+
+function size({ look, growth, droop }: Planted): THREE.Vector3 {
+  const full = look.scale * (SEEDLING + (1 - SEEDLING) * growth);
+  const wide = full * (1 + 0.08 * droop); // leaves that hang down also hang out
+  return new THREE.Vector3(wide, wide, full * (1 - (1 - LIMP) * droop));
 }
 
 function geometry({ raw }: GardenFiles, m: Model): THREE.BufferGeometry {
@@ -96,14 +173,15 @@ const PICTURE = 1.05; // m of soil the photo covers
 export class Soil {
   readonly mesh: THREE.Mesh;
   private readonly map: THREE.DataTexture;
-  private readonly moisture = new Map<number, number>();
+  private spots: ReadonlyMap<number, { x: number; y: number }> = new Map();
+  private moisture = new Map<number, number>();
+  private drawnAs = "";
   private readonly columns: number;
   private readonly rows: number;
 
   constructor(
     files: GardenFiles,
     private readonly bed: { x: number; y: number; width: number; depth: number; z: number },
-    private readonly spots: Map<number, THREE.Vector3>,
   ) {
     this.columns = Math.ceil(bed.width / TEXEL);
     this.rows = Math.ceil(bed.depth / TEXEL);
@@ -155,16 +233,31 @@ export class Soil {
     this.mesh.receiveShadow = true;
   }
 
-  /** Bring the picture up to date with the garden. Empties `changed`. */
+  /** Bring the picture up to date: where the plants are, and how wet it is around them. */
+  show(spots: ReadonlyMap<number, { x: number; y: number }>, moisture: Iterable<[number, number]>) {
+    this.spots = spots;
+    this.moisture = new Map(moisture);
+    const now = [...spots].map(([i, { x, y }]) => `${i} ${x} ${y} ${Math.round((this.moisture.get(i) ?? 0) * 200)}`).join();
+    if (now === this.drawnAs) return;
+    this.drawnAs = now;
+    this.paint();
+  }
+
+  /** The same plants as before, some with wetter soil. Empties `changed`. */
   update(changed: Map<number, number>) {
     if (!changed.size) return;
     for (const [index, moisture] of changed) this.moisture.set(index, Math.min(moisture, 1));
     changed.clear();
+    this.paint();
+  }
+
+  private paint() {
     const data = this.map.image.data as Uint8Array;
     data.fill(0);
     const reach = Math.ceil((WET_WIDTH * 1.4) / TEXEL);
-    for (const [index, moisture] of this.moisture) {
-      const [cx, cy] = this.texel(index);
+    for (const [index, spot] of this.spots) {
+      const moisture = this.moisture.get(index) ?? 0;
+      const [cx, cy] = this.texel(spot);
       for (let y = Math.max(cy - reach, 0); y <= Math.min(cy + reach, this.rows - 1); y++)
         for (let x = Math.max(cx - reach, 0); x <= Math.min(cx + reach, this.columns - 1); x++) {
           const [dx, dy] = [(x - cx) * TEXEL, (y - cy) * TEXEL];
@@ -182,14 +275,19 @@ export class Soil {
   /** How wet the soil is drawn beside each plant, 0 to 1. */
   drawn(): Record<number, number> {
     const data = this.map.image.data as Uint8Array;
-    return Object.fromEntries([...this.spots.keys()].map((index) => {
-      const [x, y] = this.texel(index);
+    return Object.fromEntries([...this.spots].map(([index, spot]) => {
+      const [x, y] = this.texel(spot);
       return [index, data[y * this.columns + x] / 255];
     }));
   }
 
-  private texel(index: number): [number, number] {
-    const { x, y } = this.spots.get(index)!;
+  dispose() {
+    this.mesh.geometry.dispose();
+    (this.mesh.material as THREE.Material).dispose();
+    this.map.dispose();
+  }
+
+  private texel({ x, y }: { x: number; y: number }): [number, number] {
     return [
       Math.floor((x - this.bed.x + this.bed.width / 2) / TEXEL),
       Math.floor((y - this.bed.y + this.bed.depth / 2) / TEXEL),

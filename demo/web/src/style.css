@@ -139,6 +139,38 @@ h2 { font-size: 1.0625rem; font-weight: 700; }
 .about summary { cursor: pointer; font-weight: 700; min-height: 2rem; }
 .about p { margin-top: 0.6rem; color: var(--soft); max-width: 62ch; }
 
+/* ---- Which garden, and the visitor's own ---- */
+.places { margin-top: 0.8rem; width: fit-content; background: var(--leaf-tint); }
+body[data-place="mine"] [aria-label="Robot speed"] { display: none; }
+.plot { display: grid; gap: 0.7rem; padding: 0.9rem 1rem 1rem; border-radius: 0.8rem; background: var(--raised); border: 1px solid var(--line); }
+.today { display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: 1rem; }
+.day { font-size: 1.2rem; }
+.sky { color: var(--soft); }
+.dayline { height: 0.35rem; border-radius: 1rem; background: var(--leaf-tint); overflow: hidden; }
+.dayline span { display: block; height: 100%; width: 0; background: var(--leaf); }
+.plot dl { display: grid; grid-template-columns: auto 1fr; gap: 0.25rem 1rem; }
+.plot dt { color: var(--soft); }
+.plot dd { margin: 0; font-weight: 650; }
+.plot-controls { display: flex; flex-wrap: wrap; gap: 0.6rem; }
+.plot-controls button { flex: 1; }
+.pick-all { flex-basis: 100% !important; background: var(--leaf); border-color: var(--leaf); color: var(--on-leaf); font-weight: 650; }
+.plot label { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.7rem; color: var(--soft); }
+select { font: inherit; color: var(--ink); min-height: 2.75rem; padding: 0 0.6rem; border: 1px solid var(--soft); border-radius: 0.6rem; background: var(--raised); flex: 1; }
+.plot-note { font-weight: 650; }
+/* The robot's steps matter more than these while it works. */
+.busy .plot label, .busy .plot dl > :nth-child(n + 3) { display: none; }
+.busy .plot:not([hidden]) ~ .talk { max-height: 6.4rem; }
+.busy .plot:not([hidden]) ~ .work .work-note { display: none; }
+.plot-note:empty { display: none; }
+.plant-card {
+  position: absolute; top: 1rem; right: 1rem; width: 17rem; display: grid; gap: 0.3rem;
+  padding: 0.9rem 1rem 1rem; border-radius: 0.8rem; background: var(--glass); border: 1px solid var(--line);
+}
+.plant-card h2 { font-size: 1.25rem; }
+.plant-card .row { margin-top: 0.5rem; }
+.plant-card .row > * { flex: 1; min-height: 2.75rem; }
+.pick:enabled { background: var(--leaf); border-color: var(--leaf); color: var(--on-leaf); font-weight: 650; }
+
 /* ---- Controls: always on screen ---- */
 .controls {
   grid-area: controls; display: grid; gap: 0.6rem;
@@ -193,7 +225,10 @@ svg { width: 1.5rem; height: 1.5rem; fill: none; stroke: currentColor; stroke-wi
   .long { display: none; }
   .short { display: inline; }
   .talk { max-height: 11rem; }
-  .busy header, .busy .work-note { display: none; }
+  .busy header, .busy .work-note, .busy .plot-controls, .busy .plot dl { display: none; }
+  .places { margin-top: 0.5rem; }
+  .plant-card { top: 3.4rem; right: 0.5rem; width: 13.5rem; padding: 0.6rem 0.8rem 0.7rem; }
+  .plant-card .growing { font-size: 0.95rem; }
   .busy .talk { max-height: 6.2rem; }
   .busy .panel > .work { min-height: 8rem; }
   .controls { padding-block: 0.6rem calc(0.7rem + env(safe-area-inset-bottom)); gap: 0.45rem; }
