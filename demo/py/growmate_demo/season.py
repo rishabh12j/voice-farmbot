@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import math
 import random
-from typing import Dict, Tuple
+from typing import Dict, Iterable, List, Optional, Tuple
 
 from growmate_demo.garden import KINDS, MOST_WEEDS, SOWN, TICKS_PER_DAY, Garden
 
@@ -38,6 +38,28 @@ _DAWN, _DUSK = 6.0, 22.0        # nights are skipped
 def droop(moisture: float) -> float:
     """How far a plant droops, 0 to 1."""
     return min(max((DRY_BELOW - moisture) / (DRY_BELOW - _LIMP), 0.0), 1.0)
+
+
+def _weed_spot(garden: Garden, weeds: Iterable[Tuple[float, float]], dice: random.Random) -> Optional[Tuple[float, float]]:
+    """Somewhere a weed could come up, or None."""
+    reach = garden.workspace()
+    others = [(p.x, p.y) for p in garden.plants.values()] + list(weeds)
+    for _ in range(40):         # a crowded bed may have no room
+        x = round(dice.uniform(200, reach["x_max"] - 100), 1)
+        y = round(dice.uniform(50, reach["y_max"] - 50), 1)
+        if all(math.hypot(ox - x, oy - y) >= WEED_CLEAR_MM for ox, oy in others):
+            return x, y
+    return None
+
+
+def first_weeds(garden: Garden, count: int = 2) -> List[List[float]]:
+    """The weeds a ready-made bed starts with."""
+    dice, weeds = random.Random(5), []
+    for _ in range(count):
+        spot = _weed_spot(garden, weeds, dice)
+        if spot:
+            weeds.append(list(spot))
+    return weeds
 
 
 class Season:
@@ -125,13 +147,9 @@ class Season:
         if self.day == 2:
             count = max(count, 1)       # so everyone meets one early
         for _ in range(min(count, MOST_WEEDS - len(self.weeds))):
-            for _ in range(40):         # a crowded bed may have no room
-                x = round(dice.uniform(200, reach["x_max"] - 100), 1)
-                y = round(dice.uniform(50, reach["y_max"] - 50), 1)
-                others = [(p.x, p.y) for p in self._garden.plants.values()] + list(self.weeds.values())
-                if all(math.hypot(ox - x, oy - y) >= WEED_CLEAR_MM for ox, oy in others):
-                    self._weed(x, y)
-                    break
+            spot = _weed_spot(self._garden, self.weeds.values(), dice)
+            if spot:
+                self._weed(*spot)
 
     def _weed(self, x: float, y: float) -> None:
         self._last_weed += 1

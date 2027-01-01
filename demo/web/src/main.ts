@@ -38,7 +38,7 @@ let state: State | null = null;
 let rate = 1;
 let pace = "demo";
 /** What the visitor said and the AI's reply; `recordedFrom` is the model, if the reply is a recorded one. */
-type Asked = { text: string; reply: string; recordedFrom?: string };
+type Asked = { text: string; reply: string; recordedFrom?: string; inMine?: boolean }; // inMine: it has to happen in My garden
 let pending: Asked | null = null;
 let turn = 0; // goes up when a question to the AI is asked, or no longer matters
 let thinking = false;
@@ -52,6 +52,7 @@ interface Talk {
 let mic: Talk | null = null;
 let lastResult = 0;
 let lastNote = 0;
+let lastPhoto = 0;
 
 /** The robot answers, aloud too if the visitor wants that. */
 function reply(text: string) {
@@ -104,8 +105,8 @@ async function ask(text: string) {
 function show(answer: Answer, asked?: Asked) {
   if (answer.understood) ui.showChoice(answer.understood, asked?.recordedFrom);
   if (answer.say) reply(answer.say);
-  if (answer.kind === "confirm" && asked) {
-    pending = asked;
+  if ((answer.kind === "confirm" || answer.kind === "offer") && asked) {
+    pending = { ...asked, inMine: answer.kind === "offer" };
     ui.showConfirm(true);
   }
 }
@@ -114,8 +115,18 @@ function confirm(yes: boolean) {
   const asked = pending;
   dropQuestion();
   if (!asked || !brain) return;
+  if (yes && asked.inMine) return void takeAlong(asked);
   if (yes) show(brain.run(asked.text, asked.reply, true), asked);
   else reply("Okay, I won't.");
+  refresh();
+}
+
+/** Go to My garden and do there what was asked here. */
+async function takeAlong(asked: Asked) {
+  await enter("mine");
+  if (place !== "mine" || !brain) return; // it didn't load, and that has been said
+  ui.addLine("you", asked.text);
+  show(brain.run(asked.text, asked.reply), asked);
   refresh();
 }
 
@@ -206,6 +217,12 @@ function refresh() {
   state = brain.state();
   if (state.task && !announced) reply(`${state.task.label}.`);
   announced = Boolean(state.task);
+  if (state.photo && state.photo.id !== lastPhoto) {
+    lastPhoto = state.photo.id;
+    const caption = state.photo.what[0].toUpperCase() + state.photo.what.slice(1);
+    if (view) ui.addPhoto(view.photo(state.photo), caption);
+    else ui.addLine("note", "The picture can't be drawn, because this browser has 3D graphics turned off.");
+  }
   if (state.result && state.result.id !== lastResult) {
     lastResult = state.result.id;
     reply(state.result.say);
@@ -370,7 +387,7 @@ function leave() {
   brain!.close();
   world.free();
   brain = null;
-  lastResult = lastNote = 0;
+  lastResult = lastNote = lastPhoto = 0;
   announced = false;
   ui.clearTalk();
 }

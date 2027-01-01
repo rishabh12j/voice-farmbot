@@ -31,6 +31,16 @@ export function addLine(who: "you" | "robot" | "note", text: string) {
   showLatest();
 }
 
+/** A photo in the conversation. Its caption is read out with the other lines. */
+export function addPhoto({ src, width, height }: { src: string; width: number; height: number }, caption: string) {
+  const figure = document.createElement("figure");
+  const image = Object.assign(new Image(width, height), { src, alt: caption });
+  figure.append(image, Object.assign(document.createElement("figcaption"), { textContent: caption }));
+  talk.append(figure);
+  while (talk.childElementCount > KEEP_LINES) talk.firstElementChild!.remove();
+  showLatest();
+}
+
 function showLatest() {
   talk.scrollTop = talk.scrollHeight;
   talk.lastElementChild?.scrollIntoView({ block: "nearest" }); // on a phone the conversation can be below the fold

@@ -153,7 +153,7 @@ def test_two_things_in_one_sentence():
 def test_bad_ai_output_never_moves():
     r = Rig()
     for bad in ("", "hello", "null", "[]", "7", '{"intents":[]}', '{"intents":null}',
-                '{"intents":[{"action":"self_destruct"}]}', '{"intents":[{"action":"photo"}]}',
+                '{"intents":[{"action":"self_destruct"}]}', '{"intents":[{"action":"label_plants"}]}',
                 '{"intents":[{"action":["water"]}]}', '{"intents":[{"action":null}]}', '{"intents":[{}]}',
                 '{"intents":[{"action":"water","target":5}]}',
                 '{"intents":[{"action":"move","params":"fast"}]}',
@@ -173,14 +173,133 @@ def test_out_of_bounds_never_published():
         assert r.motion() == []
 
 
+def both(*asked):
+    """What the AI sends back for several jobs in one sentence."""
+    return json.dumps({"intents": [json.loads(reply(*one))["intents"][0] for one in asked]})
+
+
+def test_a_photo_is_taken_from_above_the_plant():
+    r = Rig()
+    assert r.s.state()["photo"] is None
+    result = r.finish(r.run("photo", "tomatoes"))
+    photo = r.s.state()["photo"]
+    spots = [(p["x"], p["y"]) for p in r.s.robot._garden["plants"].values() if "omato" in p["name"]]
+    assert result["status"] == "success" and "tomato" in result["say"] and "asked the camera" not in result["say"], result
+    assert photo["of"] == "plant" and "tomato" in photo["what"], photo
+    assert min(abs(photo["x"] - x) + abs(photo["y"] - y) for x, y in spots) < 2, photo
+    r.finish(r.run("photo", "basil"))
+    assert r.s.state()["photo"]["id"] == photo["id"] + 1
+
+
+def test_asking_to_see_something_gets_a_picture():
+    """The AI often takes "show me the bed" for making a map of it."""
+    for text, said, wanted in (
+            ("Show me the whole bed", ("scan_bed",), ("panorama", None)),
+            ("Take a picture of the whole bed", ("photo",), ("panorama", None)),
+            ("Can I see the lettuce?", ("find_plants", "lettuce"), ("photo", "lettuce")),
+            ("Take a photo", ("photo",), ("photo", None)),
+            ("Take a photo of the basil in the garden", ("photo", "basil"), ("photo", "basil")),
+            ("Scan the bed", ("scan_bed",), ("scan_bed", None))):
+        r = Rig()
+        got = r.s.run(text, reply(*said))
+        assert got["understood"] == [dict(zip(("action", "target"), wanted))], (text, got)
+
+
+def test_the_whole_bed_is_crossed_before_its_picture():
+    r = Rig()
+    started = r.run("panorama")
+    seen = []
+    for _ in range(600):
+        r.s.advance(0.25)
+        state = r.s.state()
+        seen.append(state["position"])
+        if state["photo"]:
+            break
+    assert state["photo"]["of"] == "bed"
+    for axis, most in (("x", 5000), ("y", 1900)):
+        assert max(p[axis] for p in seen) > most and min(p[axis] for p in seen) < 1000, axis
+    assert "whole bed" in r.finish(started)["say"]
+
+
+def test_the_moisture_check_visits_every_plant_and_names_the_dry_ones():
+    r = Rig()
+    plants = r.s.robot._garden["plants"]
+    for index in plants:
+        r.s.robot.set_moisture(index, 0.9)
+    basil = [i for i, p in plants.items() if p["name"] == "Basil"][:2]
+    for index in basil:
+        r.s.robot.set_moisture(index, 0.05)
+    started, dips, low = r.run("check_moisture"), [], False
+    assert started["kind"] == "started", started
+    while r.s.state()["running"]:
+        r.s.advance(0.1)
+        x, y, z = r.s.robot.position()
+        if z < -430 and not low:
+            dips.append((x, y))
+        low = z < -430
+    result = r.s.state()["result"]
+    assert result["status"] == "success", result
+    assert len(dips) == len(plants) == len(r.s.robot.readings), len(dips)
+    for p in plants.values():       # beside each stem, not through it
+        assert any(80 < ((p["x"] - x) ** 2 + (p["y"] - y) ** 2) ** 0.5 < 120 for x, y in dips), p
+    assert f"all {len(plants)} plants" in result["say"] and "2 basil are dry" in result["say"], result
+
+
+def test_what_comes_after_a_moisture_check_waits_for_it():
+    r = Rig()
+    r.mark()
+    result = r.finish(r.s.run("check the moisture then water the scallions",
+                              both(("check_moisture",), ("water", "scallions")), True))
+    assert result["status"] == "success" and len(r.s.robot.readings) == 56, result
+
+
+def test_stop_during_a_moisture_check_then_water():
+    r = Rig()
+    assert r.run("check_moisture")["kind"] == "started"
+    for _ in range(1200):
+        r.s.advance(0.1)
+        if r.s.robot.position()[2] < -430:
+            break
+    assert r.s.robot.position()[2] < -430
+    r.s.stop()
+    assert r.s.state()["result"]["status"] != "success" and "dry" not in r.s.state()["result"]["say"]
+    r.s.reset()
+    assert r.finish(r.run("water", "basil", confirmed=True))["status"] == "success"
+
+
+def test_care_questions_are_answered_from_the_garden():
+    r = Rig()
+    for index in r.s.robot.moisture:
+        r.s.robot.set_moisture(index, 0.9)
+    for text in ("How is my garden doing?", "how's the garden", "How are my plants doing today?", "What needs water?",
+                 "Which plants are dry?", "Does anything need watering?", "Is anything ready to pick?",
+                 "What should I do next?", "Hey GrowMate, how is everything?"):
+        got = r.s.hear(text)
+        assert got["kind"] == "say" and "needs water" in got["say"], (text, got)
+    for index in [i for i, p in r.s.robot._garden["plants"].items() if p["name"] == "Basil"][:2]:
+        r.s.robot.set_moisture(index, 0.1)
+    assert "2 basil" in r.s.hear("What needs water?")["say"]
+    for text in ("How is the basil doing?", "Water the dry ones", "How often should I water basil?",
+                 "How is my garden doing and water the basil", "What is ready mix soil?"):
+        assert r.s.hear(text)["kind"] == "needs_ai", text
+
+
+def test_sowing_and_weeding_offer_to_go_to_my_garden():
+    r = Rig()
+    for action, target in (("sow_seeds", "three basil"), ("clear_weeds", None), ("scan_weeds", None)):
+        got = r.run(action, target)
+        assert got["kind"] == "offer" and "My garden" in got["say"] and got["say"].endswith("?"), got
+    assert r.run_raw(both(("go_home",), ("clear_weeds",)))["kind"] == "offer"
+    assert r.motion() == []
+
+
 def test_things_the_demo_cannot_do_are_declined():
     r = Rig()
-    for action in ("photo", "panorama", "scan_weeds", "clear_weeds", "scan_bed", "find_plants",
-                   "label_plants", "check_moisture"):
+    for action in ("scan_bed", "find_plants", "label_plants"):
         got = r.run(action)
-        assert got["kind"] == "say" and "demo" in got["say"], got
+        assert got["kind"] == "say" and "map" in got["say"], got
     # One unsupported step turns down the whole request, not half of it.
-    mixed = json.dumps({"intents": [{"action": "go_home"}, {"action": "photo"}]})
+    mixed = json.dumps({"intents": [{"action": "go_home"}, {"action": "scan_bed"}]})
     assert r.run_raw(mixed)["kind"] == "say"
     question = r.run("general_question", question="When should I plant basil?", response="Let me look that up.")
     assert question["kind"] == "say" and "demo" in question["say"], question

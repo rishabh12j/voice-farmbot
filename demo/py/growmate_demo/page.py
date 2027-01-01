@@ -15,6 +15,7 @@ import yaml
 from growmate_demo.garden import Garden, GardenError
 from growmate_demo.play import GardenSession
 from growmate_demo.scene import garden_scene
+from growmate_demo.season import first_weeds
 from growmate_demo.session import DemoSession
 
 _APP = Path(__file__).resolve().parents[1]     # where brain.zip was unpacked
@@ -24,7 +25,8 @@ _MAP, _CONFIG = _APP / "state" / "active_map.yaml", _APP / "demo.yaml"
 def ready_made(name: str, map_path: Path = _MAP) -> str:
     """A garden to start from, as the text of a saved one."""
     garden = Garden.ready_made(name, map_path)
-    return garden.write(garden.opening())
+    weeds = first_weeds(garden) if garden.plants else []    # something for the weeder to do on day 1
+    return garden.write({**garden.opening(), "weeds": weeds})
 
 
 def check(garden_json: str) -> str:

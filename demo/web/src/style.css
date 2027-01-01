@@ -99,7 +99,11 @@ h2 { font-size: 1.0625rem; font-weight: 700; }
 
 .talk { display: flex; flex-direction: column; gap: 0.5rem; max-height: 15rem; overflow-y: auto; }
 .talk:empty { display: none; }
-.talk p { padding: 0.5rem 0.85rem; border-radius: 0.8rem; max-width: 92%; overflow-wrap: anywhere; }
+.talk figure { margin: 0; flex: none; }
+.talk img { display: block; width: 100%; height: auto; border-radius: 0.8rem; }
+.talk figcaption { font-size: 0.9rem; padding: 0.25rem 0.85rem 0; }
+body:not(.busy) .talk:has(img) { max-height: 24rem; }
+.talk p { flex: none; padding: 0.5rem 0.85rem; border-radius: 0.8rem; max-width: 92%; overflow-wrap: anywhere; }
 .you { align-self: flex-end; background: var(--leaf); color: var(--on-leaf); border-bottom-right-radius: 0.2rem; }
 .robot { align-self: flex-start; background: var(--raised); border: 1px solid var(--line); border-bottom-left-radius: 0.2rem; }
 .note { color: var(--soft); padding-inline: 0 !important; }

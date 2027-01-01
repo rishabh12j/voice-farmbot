@@ -16,7 +16,7 @@ import yaml
 
 from growmate_demo.garden import KINDS, MOST_PLANTS, SETTINGS, Garden, GardenError, Plant
 from growmate_demo.season import DRY_BELOW, WEED_CLEAR_MM, Season, droop
-from growmate_demo.session import _NEEDS_CAMERA, DemoSession, _say
+from growmate_demo.session import DemoSession, _say
 from growmate_pi import intent_server
 from growmate_pi.bt.builder import MOST_SEEDS, sow_requests
 
@@ -26,6 +26,7 @@ _WEEDER_REACH_MM = 60
 _BED_SIZE = ("length", "width")     # needs a new scene, so not a setting to flip
 
 _NOTHING_PLANTED = "Nothing is planted in this bed yet, so there's nothing to water."
+_NOTHING_TO_CHECK = "Nothing is planted in this bed yet, so there's no soil to check."
 _NO_WEEDS = "There are no weeds in the bed right now."
 _ON_A_WEED = "There's a weed there. Ask the robot to clear the weeds first."
 _WAIT = "The robot is working. Wait until it has finished, or press stop."
@@ -37,9 +38,7 @@ _ROUTINES = {
 
 
 class GardenSession(DemoSession):
-    _cant = _NEEDS_CAMERA
-    _why_not = ("The camera jobs aren't in this game. "
-                "Try asking me to water the dry ones, or to clear the weeds.")
+    _elsewhere = frozenset()
 
     def __init__(self, world, state_dir: Path, base_config: Path, garden: Garden):
         """``base_config`` is the full-size greenhouse's; this bed's own copy of
@@ -80,6 +79,8 @@ class GardenSession(DemoSession):
         # own map-based program, which this robot doesn't have.
         if not self.plot.plants and any(i["action"] in ("water_all", "water_smart") for i in items):
             return _say(_NOTHING_PLANTED)
+        if not self.plot.plants and any(i["action"] == "check_moisture" for i in items):
+            return _say(_NOTHING_TO_CHECK)
         room = MOST_PLANTS - len(self.plot.plants)
         sowing = sum(min(count, MOST_SEEDS) for i in items if i["action"] == "sow_seeds"
                      for count, _ in sow_requests(str(i.get("target") or "")))
@@ -103,6 +104,16 @@ class GardenSession(DemoSession):
         if not count:
             return _NO_WEEDS
         return f"There {'is 1 weed' if count == 1 else f'are {count} weeds'} in the bed. Say 'clear the weeds' and I'll go over {'it' if count == 1 else 'them'}."
+
+    def care_report(self) -> str:
+        plants, weeds, weather = self.plot.plants, len(self.season.weeds), self.season.weather_on(self.season.day)
+        ripe = [i for i, p in plants.items() if p.growth >= 1]
+        dry = [i for i in plants if i not in ripe and self.robot.moisture[i] <= DRY_BELOW]     # as the card counts them
+        return " ".join(filter(None, (
+            f"Day {self.season.day}, and it's {weather}.",
+            self._needs_water(dry) if plants else "Nothing is planted yet.",
+            f"{self._kinds(ripe)} {'is' if len(ripe) == 1 else 'are'} ready to pick." if ripe else "",
+            f"There {'is 1 weed' if weeds == 1 else f'are {weeds} weeds'}." if weeds else "")))
 
     def _pull_weeds(self, x: float, y: float) -> None:
         for index, (wx, wy) in list(self.season.weeds.items()):

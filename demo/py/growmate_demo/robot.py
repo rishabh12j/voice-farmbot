@@ -9,6 +9,10 @@ The seeder's needle picks a seed up when its suction is on in a tray pocket, and
 lets it go when the suction ends. A seed counts as planted once it is in the
 soil and the brain has put it on the map.
 
+Two jobs are programs of the robot's own, as in AURA: ``P_9`` reads the soil
+beside every plant, and ``I_2`` crosses the bed with the camera. Each is one
+busy cycle here, so the brain can wait for it to end.
+
 Water and soil are a simple model: watering raises one plant's moisture, and
 the probe's reading falls as moisture rises, between the two values measured
 on gh1.
@@ -45,6 +49,9 @@ _WEEDS_AT_MM = -430.0   # the weeder's tip is in the soil from about here down
 _POCKET_MM = 11.0       # how far off the middle of a pocket the needle still finds a seed
 _NEEDLE_IN_MM = 3.0     # the needle is this much shorter than the soil probe
 _SOIL_PIN, _TOOL_PIN = 59, 63
+_BESIDE_MM = 100.0      # from a stem to where its soil is read
+_CAMERA_SEES_MM = 700.0         # the width of bed in one photo, when crossing it
+_NEAR_MM = 150.0        # a photo this close to a stem is a photo of that plant
 _TOOL_CMD = re.compile(r"T_([1-5])_([12])")
 
 Cycle = Callable[[], Iterator[None]]
@@ -78,6 +85,9 @@ class VirtualFarmBot:
         self._in_soil: List[Tuple[str, float, float]] = []      # sown, but not on the map yet
         self.light_on = False
         self.estopped = False
+        self.readings: Dict[int, int] = {}      # from the last check of every plant
+        self.photo: Optional[dict] = None       # the last one; the page draws it
+        self._photos = 0
         # Every third plant starts wet, so "water the dry ones" has a choice.
         self.moisture: Dict[int, float] = {
             i: 0.9 if i % 3 == 0 else _BARE_SOIL for i in garden["plants"]}
@@ -164,6 +174,12 @@ class VirtualFarmBot:
             return [lambda: self._switch(self._set_suction, command == "D_V_1")]
         if command in ("D_L_1", "D_L_0"):
             return [lambda: self._switch(self._set_light, command == "D_L_1")]
+        if command == "P_9":
+            return [self._read_every_plant]
+        if command == "I_1":
+            return [self._take_photo]
+        if command == "I_2":
+            return [self._cross_the_bed]
         if command == "H_0":
             return [lambda: self._move(0.0, 0.0, 0.0)]
         tool = _TOOL_CMD.fullmatch(command)
@@ -277,6 +293,45 @@ class VirtualFarmBot:
     def _read_soil(self) -> Iterator[None]:
         yield from self._pause(0.5)
         self.on_uart(f"R41 P{_SOIL_PIN} V{self._soil_reading()}")
+
+    def _read_every_plant(self) -> Iterator[None]:
+        """As AURA does it: in the map's order, and home at the end."""
+        self.readings = {}
+        if self.mounted_tool != _PROBE:
+            raise _Fault
+        reach, deepest = self._garden["workspace"]["x_max"], self._garden["probe_z"]
+        for index, p in list(self._garden["plants"].items()):
+            x = p["x"] + _BESIDE_MM if p["x"] + _BESIDE_MM <= reach else p["x"] - _BESIDE_MM
+            yield from self._move(x, p["y"], 0.0)
+            yield from self._move(x, p["y"], deepest)
+            yield from self._pause(0.3)
+            self.readings[index] = self._soil_reading()
+            yield from self._move(x, p["y"], 0.0)
+        yield from self._move(0.0, 0.0, 0.0)
+
+    def _take_photo(self) -> Iterator[None]:
+        yield from self._pause(0.4)
+        self._photograph("plant" if self._nearest_plant(_NEAR_MM) is not None else "soil")
+        yield from self._pause(0.4)
+
+    def _cross_the_bed(self) -> Iterator[None]:
+        w = self._garden["workspace"]
+        rows = math.ceil(w["y_max"] / _CAMERA_SEES_MM)
+        ends = [_CAMERA_SEES_MM / 2, w["x_max"] - _CAMERA_SEES_MM / 2]
+        for row in range(rows):
+            y = w["y_max"] * (row + 0.5) / rows
+            for x in ends:
+                yield from self._move(x, y, 0.0)
+            ends.reverse()
+        self._photograph("bed")
+        yield from self._pause(0.4)
+
+    def _photograph(self, of: str) -> None:
+        x, y, z = self._world.position()
+        self._photos += 1
+        index = self._nearest_plant(_NEAR_MM) if of == "plant" else None
+        self.photo = {"id": self._photos, "of": of, "x": round(x, 1), "y": round(y, 1), "z": round(z, 1),
+                      "plant": index}
 
     def _switch(self, setter: Callable[[bool], None], on: bool) -> Iterator[None]:
         yield from self._pause(0.1)

@@ -45,6 +45,9 @@ const ACTIONS: Rule[] = [
   ["Pulse", (d) => `Water for ${parseInt(d)} seconds`],
   ["PumpOff", () => "Turn the water off"],
   ["GoHome", () => "Go home"],
+  ["TakePhoto", () => "Take the photo"],
+  ["Panorama", () => "Cross the bed, taking photos"],
+  ["CheckMoisture", () => "Read the soil beside every plant"],
 ];
 // Announcements, progress counters and logging: nothing the robot does.
 const BOOKKEEPING = /^(BeginTask|EndTask|AnnouncePause|Step|Sense|Water|Weed\(|Log|Skip|Respond|Summarise|NotStopped|Gave up)/;

@@ -12,6 +12,8 @@ export interface State {
   pump: boolean;
   light: boolean;
   moisture: Record<string, number>;
+  /** The last one taken: from where (mm), and of what, in words. */
+  photo: Photo | null;
   stopped: boolean;
   running: boolean;
   task: { label: string; step: number; total: number; now: string } | null;
@@ -19,6 +21,14 @@ export interface State {
   result: { id: number; status: string; say: string; failed_step: string | null } | null;
   /** Only in the visitor's own garden. */
   my?: MyGarden;
+}
+export interface Photo {
+  id: number;
+  of: "plant" | "soil" | "bed";
+  what: string;
+  x: number;
+  y: number;
+  z: number;
 }
 export interface Plant {
   kind: string; // as in the map
@@ -48,7 +58,8 @@ export interface MyGarden {
 /** Whether a change to the garden was made, and if not, why not. */
 export type Done = { ok: true; index?: number } | { ok: false; why: string };
 export interface Answer {
-  kind: "started" | "confirm" | "say" | "busy" | "stopped" | "stopped_latched" | "reset" | "needs_ai";
+  /** "offer": only My garden can do it; shall we go there? */
+  kind: "started" | "confirm" | "offer" | "say" | "busy" | "stopped" | "stopped_latched" | "reset" | "needs_ai";
   say?: string;
   understood?: { action: string; target: string | null }[];
 }

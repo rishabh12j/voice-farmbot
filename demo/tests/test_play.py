@@ -260,7 +260,8 @@ def test_every_size_of_bed_gets_watered():
 
 def weedy(*spots, **settings) -> Rig:
     """A salad bed with weeds at these spots (mm)."""
-    rig = Rig(weather="mild", day_s=600, **settings)
+    rig = Rig(**{"weather": "mild", "day_s": 600, **settings})
+    rig.s.season.weeds.clear()
     rig.s.season.carry_on(3, 0, spots)
     return rig
 
@@ -419,12 +420,55 @@ def test_scan_then_water_does_both():
     assert "3 weeds" in result["say"] and rig.dry() == [], result
 
 
-def test_photos_are_still_declined():
-    for action in ("photo", "panorama", "scan_bed", "label_plants"):
-        rig = weedy(*WEEDS)
-        answer = rig.ask(action)
-        assert answer["kind"] == "say" and "camera" in answer["say"] and "weeding" not in answer["say"]
-        assert rig.motion() == []
+def test_photos_work_here_too():
+    rig = weedy(*WEEDS)
+    assert "lettuce" in rig.finish(rig.ask("photo", "lettuce"))["say"]
+    assert rig.s.state()["photo"]["of"] == "plant"
+    assert rig.finish(rig.ask("panorama"))["status"] == "success" and rig.s.state()["photo"]["of"] == "bed"
+    answer = rig.ask("label_plants")
+    assert answer["kind"] == "say" and "map" in answer["say"] and rig.motion() == []
+
+
+def test_every_size_of_bed_can_be_photographed():
+    for length, width in ((3, 1.5), (4.5, 3), (6, 2)):
+        rig = Rig("empty", length=length, width=width)
+        assert rig.finish(rig.ask("panorama"))["status"] == "success", (length, width)
+
+
+def test_a_moisture_check_lists_the_dry_ones():
+    rig = Rig(weather="mild", day_s=600)
+    dry = rig.dry()
+    say = rig.finish(rig.ask("check_moisture"))["say"]
+    assert dry and "all 12 plants" in say, say
+    for index in dry:
+        assert KINDS[rig.s.plot.plants[index].kind].label in say, say
+    empty = Rig("empty")
+    answer = empty.ask("check_moisture")
+    assert answer["kind"] == "say" and "Nothing is planted" in answer["say"] and empty.motion() == []
+
+
+def test_the_care_report_matches_the_garden():
+    rig = weedy(*WEEDS, weather="hot")
+    for index in rig.s.plot.plants:
+        rig.set(index, growth=0.5, moisture=0.9)
+    assert rig.s.care_report() == "Day 3, and it's hot. Nothing needs water. There are 3 weeds."
+    tomatoes = [i for i, p in rig.s.plot.plants.items() if p.kind == "Tomato"]
+    for index in tomatoes:
+        rig.set(index, moisture=0.1)
+    rig.set(1, growth=1)
+    assert rig.s.hear("How is my garden doing?")["say"] == (
+        "Day 3, and it's hot. 2 tomatoes need water. 1 lettuce is ready to pick. There are 3 weeds.")
+    assert "planted" in Rig("empty").s.care_report()
+
+
+def test_ready_made_beds_start_with_two_weeds():
+    for name in ("salad", "maynooth"):
+        rig = Rig(name)
+        assert len(rig.my()["weeds"]) == 2, name
+        for x, y in rig.my()["weeds"].values():
+            assert all(math.hypot(p["x"] - x, p["y"] - y) >= 130 for p in rig.plants().values()), name
+        assert rig.finish(rig.ask("clear_weeds"))["status"] == "success" and not rig.my()["weeds"]
+    assert not Rig("empty").my()["weeds"]
 
 
 def test_nothing_is_planted_on_a_weed():
@@ -563,6 +607,7 @@ def _play_with_routine(name: str, days: int) -> dict:
     busy = seconds = 0
     dry_for = dict.fromkeys(rig.s.plot.plants, 0.0)
     worst = 0.0
+    rig.finish(rig.ask("clear_weeds"))      # the routine only waters; these would slow the plants
     rig.s.next_morning()
     for _ in range(days * rig.s.plot.day_s):
         rig.s.advance(1.0)

@@ -85,3 +85,90 @@ test("the robot's last words are in sight when it has finished", async ({ page }
   await expect(page.locator(".talk p").last()).toContainText("soil");
   await expect(page.locator(".talk p").last()).toBeInViewport({ ratio: 1 }); // the garden card grows back below it
 });
+
+/** How many clearly different colours a picture in the conversation has. */
+const colours = (page: Page) => page.locator(".talk img").last().evaluate(async (image: HTMLImageElement) => {
+  await image.decode();
+  const pen = Object.assign(document.createElement("canvas"), { width: 60, height: 45 }).getContext("2d")!;
+  pen.drawImage(image, 0, 0, 60, 45);
+  const { data } = pen.getImageData(0, 0, 60, 45);
+  const seen = new Set<number>();
+  let green = 0;
+  for (let i = 0; i < data.length; i += 4) {
+    seen.add((data[i] >> 4) * 256 + (data[i + 1] >> 4) * 16 + (data[i + 2] >> 4));
+    if (data[i + 1] > data[i] * 1.15 && data[i + 1] > data[i + 2] * 1.15) green++;
+  }
+  return { seen: seen.size, green };
+});
+
+test("a photo of a plant appears in the conversation", async ({ page }) => {
+  await stubAI(page, { "Take a photo of the tomatoes": job("photo", "tomatoes", "Smile!") });
+  await open(page);
+  await button(page, "4×").click();
+  await say(page, "Take a photo of the tomatoes");
+  await success(page);
+  await expect(page.getByRole("img", { name: "A photo from above the tomato" })).toBeVisible();
+  const { seen, green } = await colours(page);
+  expect(seen).toBeGreaterThan(20);
+  expect(green).toBeGreaterThan(40); // the plant is in it
+  await expect(page.locator(".talk p").last()).toHaveText("Here's a photo from above the tomato.");
+  await expect(page.locator(".work")).toContainText("Take the photo");
+});
+
+test("the whole bed's picture doesn't have the robot in it, and the view comes back", async ({ page }) => {
+  await stubAI(page, { "Show me the whole bed": job("panorama", null, "One moment.") });
+  await openMine(page);
+  await button(page, "4×").click();
+  const size = () => page.locator("canvas").evaluate((c: HTMLCanvasElement) => [c.width, c.height]);
+  const before = await size();
+  await say(page, "Show me the whole bed");
+  await success(page);
+  await expect(page.getByRole("img", { name: "A picture of the whole bed" })).toBeVisible();
+  expect((await colours(page)).seen).toBeGreaterThan(20);
+  expect(await size()).toEqual(before);
+});
+
+test("checking every plant's soil says which are dry", async ({ page }) => {
+  test.slow();
+  await stubAI(page, { "Check the moisture": job("check_moisture", null, "Checking.") });
+  await openMine(page);
+  await change(page, { weather: "mild", day_s: 600 });
+  await button(page, "4×").click();
+  await say(page, "Check the moisture");
+  await success(page);
+  await expect(page.locator(".talk p").last()).toContainText(/all 12 plants\. .* dry\. To water them/);
+});
+
+test("how the garden is doing is answered without the AI", async ({ page }) => {
+  await page.route("**/api/classify", (route) => route.abort());
+  await openMine(page);
+  await say(page, "How is my garden doing?");
+  await expect(page.locator(".talk p").last()).toContainText(/Day 1, and it's \w+\. .* need water\. .*There are 2 weeds\./);
+});
+
+test("the weeds can be cleared on day 1", async ({ page }) => {
+  test.slow();
+  await stubAI(page);
+  await openMine(page);
+  expect((await drawn(page)).drawn.Nettle).toBe(2);
+  await button(page, "4×").click();
+  await say(page, "Clear the weeds");
+  await success(page);
+  expect(Object.keys((await mine(page)).weeds)).toEqual([]);
+});
+
+for (const how of ["the button", "saying yes"])
+  test(`the Maynooth garden offers to sow in My garden, by ${how}`, async ({ page }) => {
+    test.slow();
+    await stubAI(page, { "Sow a basil": job("sow_seeds", "a basil", "Sowing.") });
+    await open(page);
+    await say(page, "Sow a basil");
+    await expect(page.locator(".talk p").last()).toContainText("Shall I open it and do that there?");
+    await expect(page.locator("body")).not.toHaveAttribute("data-place", "mine");
+    if (how === "the button") await button(page, "Yes").click();
+    else await say(page, "yes please");
+    await expect(page.locator("body")).toHaveAttribute("data-place", "mine", { timeout: 30_000 });
+    await button(page, "4×").click();
+    await success(page);
+    expect(Object.keys((await mine(page)).plants)).toHaveLength(13);
+  });

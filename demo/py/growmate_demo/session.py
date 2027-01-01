@@ -12,18 +12,22 @@ the page calls ``advance()`` and the tree is ticked from there.
 from __future__ import annotations
 
 import os
+import re
+from collections import Counter
 from pathlib import Path
-from typing import List, Optional
+from typing import Callable, Iterable, List, Optional
 
 import py_trees
 from pydantic import ValidationError
 
 from growmate_demo.bridge import DemoBridge
 from growmate_demo.clock import SimClock
-from growmate_demo.robot import PACES, VirtualFarmBot
+from growmate_demo.garden import KINDS
+from growmate_demo.robot import PACES, VirtualFarmBot, reading_for
 from growmate_demo.scene import read_garden
 from growmate_pi import intent_server
 from growmate_pi.bt import executor
+from growmate_pi.bt.action_nodes import PublishCmd, Respond
 from growmate_pi.bt.builder import build_tree
 from growmate_pi.event_log import EventLog
 from growmate_pi.garden_config import GardenConfig
@@ -39,20 +43,38 @@ _STEPS_PER_TICK = round(1 / (executor.TICK_HZ * STEP_S))
 _STOP_WORDS = ("stop", "halt", "emergency", "freeze", "abort")
 _CONFIRM_FROM_PLANTS = 5
 
-_NEEDS_CAMERA = {"photo", "panorama", "scan_bed", "find_plants", "label_plants"}
+_MAPPING = {"scan_bed", "find_plants", "label_plants"}
+_TO_SEE = {"show", "see", "look", "photo", "photos", "picture", "pictures", "photograph", "image", "view", "panorama"}
+_ALL_OF_IT = {"bed", "garden", "greenhouse", "everything", "plants"}
+_ELSEWHERE = {"sow_seeds", "clear_weeds", "scan_weeds"}     # only My garden changes
 _NOT_UNDERSTOOD = "I didn't understand that. Could you try again?"
-_NO_CAMERA = ("The camera and weeding jobs aren't in this demo. "
-              "Try asking me to water something or check its soil.")
-_NO_MOISTURE_SWEEP = ("I can't check the whole bed at once in this demo. "
-                      "Try 'check the basil', or 'water the dry marigolds'.")
+_HAS_A_MAP = ("This bed already has a map, so I don't need to make one. "
+              "Try asking for a photo, or a picture of the whole bed.")
+_GO_THERE = ("Seeds and weeds are for My garden, where things grow. "
+             "Shall I open it and do that there?")
 _NO_QUESTIONS = ("I can't answer gardening questions in this demo. "
                  "I can water plants, check their soil, and move around the bed.")
 _LONGEST_REPLY = 300
 
+# "How is my garden doing?" and the like, when nothing else is asked. Anything
+# this doesn't know goes to the AI.
+_ALL = r"(?:(?:my|the|our|your) (?:garden|plants|bed|crops|greenhouse)|everything|things)"
+_WANT = r"(?:dry|thirsty|ripe|ready(?: to (?:pick|harvest|eat))?)"
+_CARE = re.compile("|".join((
+    rf"how(?: s| is| are|re)? {_ALL}(?: doing| going| looking| getting on)?",
+    rf"(?:what|which)(?: plants?| ones?)?(?: s| is| are) {_WANT}",
+    r"(?:what|which)(?: plants?| ones?)? needs? (?:water(?:ing)?|picking|harvesting|doing)",
+    rf"(?:is|are) (?:anything|any|any plants|any of (?:my|the) plants) {_WANT}",
+    r"(?:does|do) (?:anything|any plants|any of (?:my|the) plants) need (?:water(?:ing)?|picking|harvesting|doing)",
+    r"what (?:should|can) i do(?: next)?",
+)))
+_CHATTER = re.compile(r"^(?:(?:hey|hi|hello|ok|okay|so|robot|growmate|please) )+"
+                      r"|(?: (?:please|today|now|right now|this morning|at the moment|robot|growmate))+$")
+_SAME_FOR_MANY = {"basil", "spearmint"}     # "2 basil", not "2 basils"
+
 
 class DemoSession:
-    _cant = _NEEDS_CAMERA | {"scan_weeds", "clear_weeds"}
-    _why_not = _NO_CAMERA
+    _elsewhere = _ELSEWHERE
 
     def __init__(self, world, state_dir: Path, config_path: Path):
         """``state_dir`` must hold ``active_map.yaml``, as on the robot."""
@@ -94,6 +116,8 @@ class DemoSession:
         if "reset" in words and self._task.estop_requested():
             self.reset()
             return {"kind": "reset", "say": "Ready again."}
+        if _CARE.fullmatch(_CHATTER.sub("", " ".join(_words(text)))):
+            return _say(self.care_report())
         return {"kind": "needs_ai"}
 
     def run(self, text: str, model_text: str, confirmed: bool = False) -> dict:
@@ -117,10 +141,10 @@ class DemoSession:
         if "emergency_stop" in actions:
             self.stop()
             return {"kind": "stopped", "say": "Emergency stop, robot halted."}
-        if actions & self._cant:
-            return _say(self._why_not)
-        if "check_moisture" in actions:
-            return _say(_NO_MOISTURE_SWEEP)
+        if actions & _MAPPING:
+            return _say(_HAS_A_MAP)
+        if actions & self._elsewhere:
+            return {"kind": "offer", "say": _GO_THERE}
         if actions == {"general_question"}:
             return _say(" ".join(dict.fromkeys(i["response"] for i in items)))
 
@@ -136,6 +160,7 @@ class DemoSession:
             root = build_tree(self.bridge, self.garden, intents)
         except (ValidationError, ValueError, TypeError):
             return _say(_NOT_UNDERSTOOD)   # right action, nonsense details
+        self._wait_and_tell(root)
 
         executor._reset_blackboard()
         root.setup_with_descendants()
@@ -144,6 +169,20 @@ class DemoSession:
         self._result = None
         self._started_at = self.clock.now
         return {"kind": "started"}
+
+    def _wait_and_tell(self, root: py_trees.behaviour.Behaviour) -> None:
+        """Photos and the whole-bed soil check: wait for them, then say what came of it.
+
+        On the robot these belong to other programs, which don't tell the brain
+        when they end. So there it can only say that it asked.
+        """
+        tell = {"P_9": self._dry_ones, "I_1": self._about_the_photo, "I_2": self._about_the_photo}
+        for node in list(root.iterate()):
+            if isinstance(node, PublishCmd) and node._command in tell:
+                node._verify, node._timeout_s = True, executor.DEFAULT_TIMEOUT_S
+                after = node.parent.children[node.parent.children.index(node) + 1:]
+                reply = next(n for n in after if isinstance(n, Respond))
+                node.parent.replace_child(reply, _Tell(tell[node._command]))
 
     def _read_reply(self, text: str, model_text: str) -> Optional[List[dict]]:
         """The AI's reply as intents, cleaned up by the app's own rules."""
@@ -164,6 +203,9 @@ class DemoSession:
                 if i["action"] == "general_question" else "Done.")
             if i["action"] == "general_question" and i.get("question"):
                 i["response"] = _NO_QUESTIONS   # "Let me look that up" would be a lie
+            if i["action"] in ("scan_bed", "find_plants", "photo") and _TO_SEE & set(_words(text)):
+                # It often takes "show me the bed" for making a map of it.
+                i["action"] = "panorama" if not i.get("target") and _ALL_OF_IT & set(_words(text)) else "photo"
             if i["action"] == "water_all":
                 named = self._plant_named_in(text)
                 if named:
@@ -283,6 +325,43 @@ class DemoSession:
             "failed_step": None if tree.status == "success" else intent_server._summarise_error(tree),
         }
 
+    # ---------- How things are ------------------------------------------------
+
+    def _is_dry(self, reading: int) -> bool:
+        return reading >= self.garden.soil_thresholds()[0]
+
+    def _kinds(self, indexes: Iterable[int]) -> str:
+        """These plants by kind: "2 basil and 1 tomato"."""
+        plants = self.robot._garden["plants"]
+        kinds = Counter(_called(plants[i]["name"]) for i in indexes)
+        return _listed([f"{n} {name if n == 1 else _many(name)}" for name, n in kinds.most_common()])
+
+    def _dry_ones(self) -> str:
+        """What the probe has just found."""
+        read = self.robot.readings
+        dry = [i for i, reading in read.items() if self._is_dry(reading)]
+        checked = f"I checked the soil by all {len(read)} plants." if len(read) > 1 else "I checked the soil by your one plant."
+        if not dry:
+            return f"{checked} {'None of them are' if len(read) > 1 else 'It is not'} dry."
+        return f"{checked} {self._kinds(dry)} {'is' if len(dry) == 1 else 'are'} dry. To water them, say 'water the dry ones'."
+
+    def _about_the_photo(self) -> str:
+        return f"Here's {self._what(self.robot.photo)}."
+
+    def _what(self, photo: dict) -> str:
+        if photo["of"] == "bed":
+            return "a picture of the whole bed"
+        plant = self.robot._garden["plants"].get(photo["plant"])
+        return f"a photo from above the {_called(plant['name'])}" if plant else "a photo of the bed below the camera"
+
+    def care_report(self) -> str:
+        """What needs doing. From the garden itself, not from the AI."""
+        dry = [i for i, m in self.robot.moisture.items() if self._is_dry(reading_for(m))]
+        return self._needs_water(dry)
+
+    def _needs_water(self, dry: List[int]) -> str:
+        return f"{self._kinds(dry)} {'needs' if len(dry) == 1 else 'need'} water." if dry else "Nothing needs water."
+
     # ---------- For the page --------------------------------------------------
 
     def state(self) -> dict:
@@ -294,6 +373,7 @@ class DemoSession:
             "tool": self.robot.mounted_tool,
             "pump": self.robot.pump_on,
             "light": self.robot.light_on,
+            "photo": self.robot.photo and {**self.robot.photo, "what": self._what(self.robot.photo)},
             "moisture": {str(i): round(m, 3) for i, m in self.robot.moisture.items()},
             "stopped": self._task.estop_requested(),
             "running": self._root is not None,
@@ -314,6 +394,30 @@ class DemoSession:
             "status": unvisited if n.status == py_trees.common.Status.INVALID else n.status.name.lower(),
             "note": n.feedback_message or "",
         } for n in self._shown.iterate() if not n.children]
+
+
+class _Tell(Respond):
+    """Says something that is only known once the steps before it are done."""
+
+    def __init__(self, what: Callable[[], str]):
+        super().__init__("")
+        self._what = what
+
+    def update(self):
+        self._message = self._what()
+        return super().update()
+
+
+def _called(name: str) -> str:
+    return KINDS[name].label if name in KINDS else name.replace("_", " ").lower()
+
+
+def _many(name: str) -> str:
+    return name if name in _SAME_FOR_MANY else f"{name}es" if name.endswith("o") else f"{name}s"
+
+
+def _listed(things: List[str]) -> str:
+    return " and ".join(filter(None, [", ".join(things[:-1]), things[-1] if things else ""]))
 
 
 def _words(text: str) -> List[str]:

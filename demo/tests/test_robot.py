@@ -285,7 +285,7 @@ def test_estop_mid_move():
 
 def test_unknown_command_is_error():
     r = rig()
-    for bad in ("Z_9", "", "M 1 2", "M a b c", "M nan 0 0", "T_9_1", "I_1"):
+    for bad in ("Z_9", "", "M 1 2", "M a b c", "M nan 0 0", "T_9_1", "I_9"):
         assert r.bridge.publish(bad).status == "error", bad
     r.run(1)
     assert r.world.position()[0] == 0 or abs(r.world.position()[0]) < 0.1

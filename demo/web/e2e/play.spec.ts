@@ -38,7 +38,7 @@ test("My garden opens with the salad bed, drawn with the right plants", async ({
   const plants = Object.values((await mine(page)).plants);
   expect(plants).toHaveLength(12);
   const { drawn } = await hook<{ drawn: Record<string, number> }>(page, "garden");
-  expect(drawn).toEqual({ Lettuce_little_gem: 4, Basil: 3, Scallion: 3, Tomato: 2 });
+  expect(drawn).toEqual({ Lettuce_little_gem: 4, Basil: 3, Scallion: 3, Tomato: 2, Nettle: 2 });
   await expect(garden(page)).toContainText("Day 1");
   await expect(garden(page)).toContainText("Needs water");
   await expect(page.getByRole("group", { name: "Robot speed" })).toBeHidden(); // it could never keep up at real speed
@@ -46,6 +46,7 @@ test("My garden opens with the salad bed, drawn with the right plants", async ({
 
 test("'water the dry ones' leaves no plant needing water", async ({ page }) => {
   await openMine(page);
+  await change(page, (saved) => (saved.weather = "mild")); // rain could get there before the robot
   const dry = Object.values((await mine(page)).plants).filter((p) => p.dry).length;
   expect(dry).toBeGreaterThan(0);
   await button(page, "4×").click();
@@ -151,6 +152,7 @@ test("signs stand over the plants that need something", async ({ page }) => {
   await change(page, (saved) => {
     saved.progress.growth = saved.progress.growth.map((_: number, i: number) => (i < 2 ? 1 : 0.3));
     saved.progress.moisture = saved.progress.moisture.map((_: number, i: number) => (i % 4 === 0 ? 0.1 : 0.9));
+    saved.progress.weeds = [];
   });
   const { signs } = await hook<{ signs: object }>(page, "garden");
   expect(signs).toEqual({ thirsty: [5, 9], ripe: [1, 2], weeds: [] }); // plant 1 is dry too, but picking comes first

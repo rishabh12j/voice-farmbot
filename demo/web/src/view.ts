@@ -4,7 +4,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 
-import type { Plant, State } from "./brain.ts";
+import type { Photo, Plant, State } from "./brain.ts";
 import { type GardenFiles, type Planted, Plants, Soil, lookOf } from "./plants.ts";
 import { Roam } from "./roam.ts";
 import { ripeSign, thirstySign, weedSign } from "./signs.ts";
@@ -15,6 +15,8 @@ const STAND_IN_GROUP = 3; // growmate_demo/scene.py
 const DROPS = 90;
 // Height of the upright above the head, in metres.
 const UPRIGHT = 1.0;
+const CAMERA_BESIDE = 0.05; // from the middle of the head to the robot's camera, m
+const PHOTO = { width: 960, height: 720 };
 const UP = new THREE.Vector3(0, 0, 1);
 
 // MuJoCo's cylinders stand along z, three.js's along y.
@@ -391,6 +393,39 @@ export class View {
     }
     if (!this.roam.on) this.controls.update();
     this.renderer.render(this.scene, this.camera);
+  }
+
+  /** A picture as the robot's camera would take it, or one of the whole bed from above. */
+  photo({ of, x, y, z }: Photo): { src: string; width: number; height: number } {
+    const { length, width: across } = this.size;
+    const bed = of === "bed";
+    const width = PHOTO.width;
+    const height = bed ? Math.round(width / Math.min(Math.max(length / across, 1.2), 2.2)) : PHOTO.height;
+    const lens = new THREE.PerspectiveCamera(bed ? 30 : 62, width / height, 0.03, 60);
+    if (bed) {
+      const fits = Math.max(across, (length * height) / width) * 0.56;
+      lens.position.set(this.world.data.geom_xpos[this.world.id("geom", "bed_soil") * 3], across / 2 - 0.13, this.soilZ + fits / Math.tan((15 * Math.PI) / 180));
+    } else lens.position.set(x / 1000, y / 1000 - CAMERA_BESIDE, z / 1000);
+    // Three.js cameras look along -z, so this one already faces down, with the bed's length across.
+    const signs = [this.ring, this.target, this.thirsty.points, this.ripe.points, this.weedy.points];
+    const robot = bed ? [...this.parts.map(({ mesh }) => mesh), this.drops] : [];
+    const shown = [...signs, ...robot].filter((thing) => thing.visible);
+    for (const thing of shown) thing.visible = false;
+    if (bed)
+      for (const { mesh, slot } of this.moving) {
+        mesh.setMatrixAt(slot, View.matrix.makeScale(0, 0, 0));
+        mesh.instanceMatrix.needsUpdate = true;
+      }
+    const [was, ratio] = [this.renderer.getSize(new THREE.Vector2()), this.renderer.getPixelRatio()];
+    this.renderer.setPixelRatio(1);
+    this.renderer.setSize(width, height, false);
+    this.renderer.render(this.scene, lens);
+    const src = this.canvas.toDataURL("image/jpeg", 0.86); // before the browser clears it
+    for (const thing of shown) thing.visible = true;
+    this.renderer.setPixelRatio(ratio);
+    this.renderer.setSize(was.x, was.y, false);
+    this.render(0);
+    return { src, width, height };
   }
 
   // ---- Building the scene ----

@@ -78,6 +78,7 @@ def read_garden(map_path, config_path) -> dict:
         "seeds": {kind: (at["x"], at["y"], at["z"])
                   for kind, at in config.get("seeding", {}).get("seeds", {}).items()},
         "soil_z": SOIL_Z_MM,
+        "probe_z": float(config.get("soil", {}).get("probe_z") or config["robot"]["workspace"]["z_min"]),
     }
 
 
