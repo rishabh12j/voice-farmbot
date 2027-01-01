@@ -124,6 +124,11 @@ soil:
   dry_above: 600
   wet_below: 350
   calibrated: true
+  # Lower the probe into the (simulated) soil before each reading, 100 mm beside
+  # the stem. For the simulation only: each greenhouse sets its own once it has
+  # been checked on that bed.
+  probe_z: -435
+  probe_offset_mm: 100
 
 # Safety rules
 safety:

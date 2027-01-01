@@ -5,8 +5,9 @@ trees read it at z=0, the top of travel. Up there it reads air, which is above
 ``dry_above``, so ``water_smart`` would call every plant dry. ``soil.probe_z``
 makes the trees lower the probe before each reading and raise it afterwards.
 
-The setting is OFF unless a greenhouse config defines it, and with it off the
-trees must be exactly what the thesis evaluation ran.
+The setting is OFF unless a config defines it, and with it off the trees must be
+exactly what the thesis evaluation ran (on gh1.yaml). Only the simulation's
+default config, farmbot.yaml, has it on.
 
 Run (no ROS, no robot, no LLM):
 
@@ -103,6 +104,9 @@ def main() -> int:
     print("\n=== Off by default ===")
     off = GardenConfig(GH1)
     check("gh1.yaml has no probe depth", off.soil_probe() is None)
+    check("gh2's config has none either", GardenConfig(GH1.with_name("farmbotdev.yaml")).soil_probe() is None)
+    check("the simulation's default config has one",
+          GardenConfig(GH1.with_name("farmbot.yaml")).soil_probe() == (-435.0, 100.0))
     check("water_smart reads at the top of travel, as evaluated",
           sensing_path(leaves(off, "water_smart", "marigold"))
           == [s for x, y in marigolds for s in ((x, y, 0.0), "READ")])
