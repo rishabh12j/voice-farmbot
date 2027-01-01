@@ -5,7 +5,7 @@ garden. There is nothing to install, and no robot behind it.
 
 | | |
 |---|---|
-| **Maynooth garden** | The 56 plants of the greenhouse GrowMate was built for. |
+| **Demo Greenhouse** | The 56 plants of the greenhouse GrowMate was built for. |
 | **My garden** | A bed you plan yourself. Days pass, plants grow, soil dries and weeds come up. |
 
 **What is real.** The behaviour trees, the safety checks and the reading of the

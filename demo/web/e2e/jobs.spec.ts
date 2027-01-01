@@ -188,7 +188,7 @@ test("Stop on the way to My garden cancels what was asked", async ({ page }) => 
 });
 
 for (const how of ["the button", "saying yes"])
-  test(`the Maynooth garden offers to sow in My garden, by ${how}`, async ({ page }) => {
+  test(`the Demo Greenhouse offers to sow in My garden, by ${how}`, async ({ page }) => {
     test.slow();
     await stubAI(page, { "Sow a basil": job("sow_seeds", "a basil", "Sowing.") });
     await open(page);

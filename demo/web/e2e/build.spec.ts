@@ -196,7 +196,7 @@ test("a bigger bed keeps every plant, and the robot reaches its far end", async 
 test("a smaller bed asks before taking plants out", async ({ page }) => {
   test.slow();
   await build(page);
-  await button(page, "Maynooth's 56 plants").click();
+  await button(page, "Demo Greenhouse (56 plants)").click();
   await button(page, "Start again").click();
   await expect.poll(async () => (await plants(page)).length, { timeout: 30_000 }).toBe(56);
   const length = garden(page).getByLabel("Bed length");
@@ -249,7 +249,7 @@ test("with the keyboard, the bed ends up the size that was chosen", async ({ pag
 test("each ready-made garden, after asking", async ({ page }) => {
   test.slow();
   await build(page);
-  for (const [name, count] of [["Maynooth's 56 plants", 56], ["Empty bed", 0], ["Salad bed", 12]] as const) {
+  for (const [name, count] of [["Demo Greenhouse (56 plants)", 56], ["Empty bed", 0], ["Salad bed", 12]] as const) {
     await button(page, name).click();
     await expect(garden(page)).toContainText("replaces your garden");
     await button(page, "Start again").click();

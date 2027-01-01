@@ -18,7 +18,7 @@ const mine = async (page: Page) => ((await state(page)) as any).my as Mine;
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 const garden = (page: Page) => page.getByRole("region", { name: "My garden" });
 
-async function enter(page: Page, place: "My garden" | "Maynooth garden") {
+async function enter(page: Page, place: "My garden" | "Demo Greenhouse") {
   await button(page, place).click();
   await expect(page.locator("body")).toHaveAttribute("data-place", place === "My garden" ? "mine" : "maynooth", { timeout: 30_000 });
 }
@@ -156,7 +156,7 @@ test("signs stand over the plants that need something", async ({ page }) => {
   });
   const { signs } = await hook<{ signs: object }>(page, "garden");
   expect(signs).toEqual({ thirsty: [5, 9], ripe: [1, 2], weeds: [] }); // plant 1 is dry too, but picking comes first
-  await enter(page, "Maynooth garden");
+  await enter(page, "Demo Greenhouse");
   expect((await hook<{ signs: object }>(page, "garden")).signs).toEqual({ thirsty: [], ripe: [], weeds: [] });
 });
 
@@ -186,12 +186,12 @@ test("days wait while the tab is hidden", async ({ page }) => {
   expect((await mine(page)).hour - at).toBeLessThan(0.5); // and doesn't catch up
 });
 
-test("going to Maynooth and back keeps my garden, and Maynooth still works", async ({ page }) => {
+test("going to the Demo Greenhouse and back keeps my garden, and it still works", async ({ page }) => {
   await openMine(page);
   await change(page, (saved) => (saved.progress.growth[0] = 1));
   await button(page, "Pick them all").click();
   await button(page, "Next morning").click();
-  await enter(page, "Maynooth garden");
+  await enter(page, "Demo Greenhouse");
   await expect(garden(page)).toBeHidden();
   expect((await state(page) as any).my).toBeUndefined();
   const { drawn } = await hook<{ drawn: Record<string, number> }>(page, "garden");
@@ -211,7 +211,7 @@ test("leaving while the robot works and the AI thinks leaves nothing behind", as
   await openMine(page);
   await say(page, "How is the basil doing?");
   await expect.poll(async () => (await state(page)).running).toBe(true);
-  await enter(page, "Maynooth garden");
+  await enter(page, "Demo Greenhouse");
   let answer = () => {};
   await page.route("**/api/classify", async (route) => {
     await new Promise<void>((go) => (answer = go));
@@ -231,7 +231,7 @@ test("switching back and forth doesn't use up memory", async ({ page }) => {
   type Memory = { mujoco: number; python: number; shapes: number; textures: number };
   const around = async (times: number) => {
     for (let i = 0; i < times; i++) {
-      await enter(page, "Maynooth garden");
+      await enter(page, "Demo Greenhouse");
       await enter(page, "My garden");
     }
     await page.waitForTimeout(300);
@@ -244,12 +244,12 @@ test("switching back and forth doesn't use up memory", async ({ page }) => {
   expect([after.shapes, after.textures]).toEqual([before.shapes, before.textures]);
 });
 
-test("if My garden can't load, it says so and Maynooth carries on", async ({ page }) => {
+test("if My garden can't load, it says so and the Demo Greenhouse carries on", async ({ page }) => {
   await page.route("**/gen/parts.json", (route) => route.abort());
   await open(page);
   await button(page, "My garden").click();
   await expect(page.getByRole("log")).toContainText("My garden didn't load");
-  await expect(button(page, "Maynooth garden")).toHaveAttribute("aria-pressed", "true");
+  await expect(button(page, "Demo Greenhouse")).toHaveAttribute("aria-pressed", "true");
   await say(page, "Turn on the lights");
   await expect(page.getByRole("log")).toContainText("Lights on!");
   await page.unroute("**/gen/parts.json");

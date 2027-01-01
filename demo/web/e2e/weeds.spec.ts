@@ -55,7 +55,7 @@ test("each kind of weather looks different, and Maynooth keeps its own", async (
   await expect.poll(async () => (await drawn(page)).sky.rain).toBe(false);
   await change(page, { weather: "rainy", soil: "clay" });
   await expect.poll(async () => (await drawn(page)).sky.rain).toBe(true);
-  await button(page, "Maynooth garden").click();
+  await button(page, "Demo Greenhouse").click();
   await expect(page.locator("body")).toHaveAttribute("data-place", "maynooth", { timeout: 30_000 });
   const there = await drawn(page);
   expect([there.sky.rain, there.soil, there.drawn.Nettle ?? 0]).toEqual([false, [1, 1, 1], 0]);

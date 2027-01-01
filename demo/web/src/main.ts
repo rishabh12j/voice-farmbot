@@ -332,7 +332,7 @@ async function enter(to: Place, saved?: string) {
     else if (first) reply("This is your garden. Ask me to water the dry ones, or press Next morning to watch it grow.");
   } catch (err) {
     console.error(err);
-    reply(to === "mine" ? "My garden didn't load. Check your connection, then try again." : "The Maynooth garden didn't load. Check your connection, then try again.");
+    reply(to === "mine" ? "My garden didn't load. Check your connection, then try again." : "The Demo Greenhouse didn't load. Check your connection, then try again.");
   }
   moving = false;
   ui.press("place", place);
